@@ -1,0 +1,988 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>像素賽車 P0 技術驗證</title>
+<meta name="claude:search" content="第一人稱 3D 像素賽車的技術驗證原型，PS1 風格低解析畫面。在一條測試賽道上駕駛一台後驅房車，可切換左右按鍵、滑動方向盤、傾斜手機三種觸控操作，並顯示幀率與診斷資料。Low-res retro first-person racing prototype with touch controls and an FPS readout.">
+<style>
+/* 單一主題：夜間儀表板。全螢幕畫布在下，半透明控制層在上。 */
+:root{--ink:#e9edf2;--dim:#9aa4b5;--panel:rgba(11,13,19,.9);--line:#2c3342;--accent:#ffb000;--warn:#ff5a4d;--ok:#5fd38a;
+--body:system-ui,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;color-scheme:dark}
+html,body{height:100%;margin:0;background:#0b0d13;color:var(--ink);font:15px/1.45 var(--body);overflow:hidden;
+-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:none}
+canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block;image-rendering:pixelated}
+button{font:inherit;color:inherit}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<style>
+#touch{position:fixed;inset:0;touch-action:none}
+#zones{position:fixed;inset:0;pointer-events:none}
+.z{position:absolute;display:flex;align-items:center;justify-content:center;border:1.5px solid rgba(233,237,242,.3);
+border-radius:12px;background:rgba(11,13,19,.16);color:rgba(233,237,242,.75);font-size:15px;font-weight:600;letter-spacing:.08em}
+.z.on{background:rgba(255,176,0,.34);border-color:var(--accent);color:#fff}
+#zB.on{background:rgba(255,90,77,.4);border-color:var(--warn)}
+#zW{border-radius:999px}
+#knob{position:absolute;top:50%;left:50%;width:22%;height:150%;margin-left:-11%;transform:translateY(-50%);
+border-radius:12px;background:rgba(233,237,242,.5);border:2px solid #fff}
+</style>
+<div id="touch"></div>
+<div id="zones">
+  <div class="z" id="zL">◀</div><div class="z" id="zR">▶</div>
+  <div class="z" id="zW"><i id="knob"></i></div>
+  <div class="z" id="zB">煞車</div><div class="z" id="zG">油門</div>
+  <div class="z" id="zPd">降檔 −</div><div class="z" id="zPu">升檔 +</div>
+</div>
+
+<style>
+/* 行車資訊：左上計時、左中賽道圖、右上單圈計時與分段、右中檔位與時速。下方兩角留給觸控按鍵 */
+#hudL,#hudR{position:fixed;top:8px;display:flex;flex-direction:column;gap:6px;pointer-events:none;font-family:var(--mono);font-variant-numeric:tabular-nums}
+#hudL{left:12px}#hudR{right:12px}
+.pn{width:172px;box-sizing:border-box;padding:5px 9px;border:1px solid rgba(233,237,242,.18);border-left:3px solid var(--accent);border-radius:6px;background:rgba(9,11,16,.74)}
+#hudR .pn{border-left:1px solid rgba(233,237,242,.18);border-right:3px solid var(--accent)}
+.hd{display:flex;align-items:baseline;justify-content:space-between;gap:6px;font-family:var(--body);font-size:11px;color:var(--dim)}
+.hd b{color:var(--accent);font-size:12px;letter-spacing:.08em}
+.rw{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:13px;line-height:1.4;white-space:nowrap}
+.hd{white-space:nowrap}#hCar{font-family:var(--body);font-size:12px}
+.rw span{font-family:var(--body);font-size:11px;color:var(--dim)}
+#pM{position:relative;height:88px;padding:0}
+#mini{position:absolute;inset:0;width:100%;height:100%}
+#dot{position:absolute;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px #0b0d13}
+#secs{display:flex;gap:4px}
+#secs i{flex:1;font:normal 10px/1.6 var(--mono);text-align:center;border-radius:3px;background:#252a35;color:var(--dim)}
+#secs i.c{color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+#secs i.g{background:var(--ok);color:#06220f}#secs i.y{background:var(--accent);color:#2a1c00}
+#tCur{display:block;font-size:25px;font-weight:700;line-height:1.2;text-align:right}
+#hDelta.g{color:var(--ok)}#hDelta.y{color:var(--warn)}
+#gs{display:flex;align-items:center;gap:10px}
+#hGear{min-width:28px;font-size:40px;font-weight:800;line-height:1;text-align:center;color:var(--accent)}
+#spd{flex:1;display:flex;flex-direction:column;align-items:flex-end}
+#hSpd{font-size:28px;font-weight:700;line-height:1}
+#spd span{font-size:10px;color:var(--dim)}
+#rpmBar{display:flex;gap:2px;margin:5px 0 3px}
+#rpmBar i{flex:1;height:7px;border-radius:1px;background:#252a35}
+#rpmBar i.on{background:var(--accent)}#rpmBar i.on.hi{background:var(--warn)}
+#mid{position:fixed;top:8px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;font-family:var(--mono)}
+#mid button{min-height:34px;padding:2px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font:13px var(--body)}
+#fps{font-size:11px;padding:2px 7px;border-radius:6px;background:rgba(11,13,19,.6);font-variant-numeric:tabular-nums}
+#fps.bad{color:var(--warn)}#fps.good{color:var(--ok)}
+#note{position:fixed;left:50%;top:52px;transform:translateX(-50%);max-width:60%;padding:6px 12px;border-radius:8px;
+background:var(--panel);border:1px solid var(--line);font-size:13px;text-align:center;pointer-events:none}
+#note:empty{display:none}
+</style>
+<div id="hudL">
+  <div class="pn" id="pT">
+    <div class="hd"><b>計時賽</b><span id="hLap">第 1 圈</span></div>
+    <div class="rw"><span>車輛</span><b id="hCar">—</b></div>
+    <div class="rw"><span>真實對照</span><b id="hRef">—</b></div>
+    <div class="rw"><span>個人最佳</span><b id="tBest">—</b></div>
+    <div class="rw"><span>上一圈</span><b id="tLast">—</b></div>
+  </div>
+  <div class="pn" id="pM"><canvas id="mini"></canvas><i id="dot"></i></div>
+</div>
+<div id="mid"><span id="fps">— fps</span><button id="bReset" type="button">回賽道</button><button id="bMenu" type="button">選單</button></div>
+<div id="hudR">
+  <div class="pn" id="pL">
+    <div id="secs"><i id="s1">S1</i><i id="s2">S2</i><i id="s3">S3</i></div>
+    <b id="tCur">0:00.000</b>
+    <div class="rw"><span id="hTrk">測試賽道</span><b id="hDelta"></b></div>
+  </div>
+  <div class="pn" id="pG">
+    <div id="gs"><b id="hGear">1</b><div id="spd"><b id="hSpd">0</b><span>KM/H</span></div></div>
+    <div id="rpmBar"></div>
+    <div class="rw"><span id="hMode">自動</span><span id="hAux">—</span><b id="hRpm">900</b></div>
+  </div>
+</div>
+<div id="note"></div>
+
+<style>
+#menu{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:12px 16px;background:rgba(5,6,10,.55);overflow:auto}
+#menu[hidden]{display:none}
+#card{width:100%;max-width:840px;max-height:100%;overflow:auto;box-sizing:border-box;padding:14px 16px;border:1px solid var(--line);
+border-radius:12px;background:var(--panel);display:flex;flex-direction:column;gap:10px}
+#card h1{margin:0;font-size:19px;letter-spacing:.04em;text-wrap:balance}
+#card p{margin:0;color:var(--dim);font-size:13px}
+#head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:8px 14px}
+.opt{display:flex;flex-direction:column;gap:3px;min-width:0}
+.opt>span{font-size:12px;color:var(--dim)}
+.seg{display:flex;gap:4px}
+.seg button{flex:1;min-height:36px;padding:2px 6px;border:1px solid var(--line);border-radius:8px;background:#161a23;font-size:13px}
+.seg button[aria-pressed="true"]{background:#3a2e12;border-color:var(--accent);color:var(--accent);font-weight:700}
+#go{min-height:44px;min-width:132px;padding:2px 22px;border:0;border-radius:10px;background:var(--accent);color:#17120a;font-size:17px;font-weight:800;letter-spacing:.2em}
+#diagWrap{display:flex;flex-direction:column;gap:6px}
+#diag{margin:0;padding:8px 10px;max-height:120px;overflow:auto;border:1px solid var(--line);border-radius:8px;background:#0d1016;
+font:11px/1.5 var(--mono);color:var(--dim);white-space:pre-wrap;word-break:break-all;-webkit-user-select:text;user-select:text}
+#copy{align-self:flex-start;min-height:36px;padding:2px 12px;border:1px solid var(--line);border-radius:8px;background:#161a23;font-size:13px}
+</style>
+<div id="menu">
+  <div id="card">
+    <div id="head"><h1>像素賽車 P0 技術驗證</h1><button id="go" type="button">開始</button></div>
+    <p>這一版只驗證兩件事：你的手機幀率夠不夠，以及哪種觸控操作最好開。麗寶 G2 依地圖資料建成，還沒校準；兩台車的物理和聲音是初版，內裝還是通用版。</p>
+    <div id="opts"></div>
+    <div id="diagWrap">
+      <pre id="diag">開幾圈之後回到這裡，就會有幀率統計。</pre>
+      <button id="copy" type="button">複製診斷資料</button>
+      <p>麗寶賽道外形 © OpenStreetMap 貢獻者（ODbL）；高程來自 Open-Meteo（Copernicus DEM）。</p>
+    </div>
+  </div>
+</div>
+
+<script>
+'use strict';
+(()=>{
+const $=id=>document.getElementById(id);
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const TEST=location.search.indexOf('test')>=0;
+function rng(seed){return()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+
+/* ---------------- 設定 ---------------- */
+const S={ctrl:'buttons',auto:true,assist:true,res:480,load:1,sound:true,tiltInv:false,btn:0.75,gear:'D',carId:'is300h',track:'lihpao'};
+const SKEY='pxr.p0.settings.v2';
+try{const o=JSON.parse(localStorage.getItem(SKEY)||'null');if(o)for(const k in S)if(typeof o[k]===typeof S[k])S[k]=o[k];}catch(e){}
+function saveS(){try{localStorage.setItem(SKEY,JSON.stringify(S));}catch(e){}}
+
+/* ---------------- 賽道 ---------------- */
+// 控制點 [x, z, 高度]，單位公尺。閉合 Catmull-Rom 樣條。
+const CP=[[-260,0,0],[-100,0,0],[80,0,1],[240,0,3],[330,25,5],[365,100,8],[320,175,10],[230,165,9],[160,215,7],[80,170,5],
+[0,220,4],[-90,265,6],[-180,225,9],[-170,150,10],[-250,120,8],[-340,150,6],[-380,80,3],[-345,15,1]];
+const ROAD_HW=6,SHOULDER=7.2,WALL=14,CAR_HW=0.9;
+const cr=(a,b,c,d,t)=>0.5*((2*b)+(-a+c)*t+(2*a-5*b+4*c-d)*t*t+(-a+3*b-3*c+d)*t*t*t);
+// 真實賽道以地圖折線定義：poly = 各節點相對原點的「東,北」公尺座標（順行方向），elev = 各節點海拔
+const TRACKS={
+  // 麗寶 G2 全賽道：外形取自 OpenStreetMap（© OpenStreetMap 貢獻者，ODbL），高程取自 Open-Meteo（Copernicus DEM，90 公尺網格）
+  // 起終點線放在大直線起點後 150 公尺。real = 真實圈速（秒），用來對照
+  lihpao:{name:'麗寶 G2',real:{is300h:129.076,c63s:126.004},startNode:153,startOff:150,
+    poly:"-161.6,-202.6;-169.6,-207.3;-179.3,-210.2;-186.1,-210.1;-194.1,-207.3;-199.4,-201.8;-204.6,-193.7;-222.3,-158.0;-230.2,-150.7;-238.3,-144.5;-247.0,-140.9;-262.6,-137.4;-442.7,-96.4;-453.1,-94.4;-465.1,-95.2;-474.3,-97.4;-483.4,-102.1;-491.1,-108.2;-496.6,-114.5;-501.8,-123.5;-504.4,-134.3;-514.5,-203.9;-517.1,-211.3;-524.6,-220.9;-533.7,-226.9;-543.1,-228.5;-553.7,-228.3;-562.0,-224.3;-571.1,-216.6;-575.3,-209.5;-576.6,-197.7;-575.7,-188.0;-573.3,-124.5;-570.6,-112.9;-565.2,-100.1;-560.5,-92.2;-554.0,-86.5;-539.8,-75.5;-482.4,-35.0;-472.5,-30.7;-462.2,-29.0;-451.5,-28.8;-441.3,-31.8;-395.0,-60.3;-386.6,-62.8;-376.6,-61.5;-369.0,-57.7;-361.9,-49.9;-358.4,-40.3;-343.9,13.6;-336.8,28.5;-324.9,42.3;-311.9,52.5;-299.3,59.7;-282.4,65.0;-262.8,66.6;-247.2,65.1;-221.6,60.9;-203.3,58.0;-193.6,57.9;-185.9,60.3;-178.9,66.5;-148.7,107.1;-144.1,112.1;-138.0,116.6;-132.2,119.3;225.3,243.6;234.3,245.5;241.5,246.0;248.1,243.5;253.6,238.7;255.8,234.5;259.3,206.9;261.7,202.0;267.3,197.0;273.1,195.7;281.9,195.0;312.2,198.6;321.3,198.5;330.9,195.0;393.4,144.2;397.5,139.5;404.0,127.7;409.7,115.1;412.3,102.5;413.6,89.0;411.9,23.6;412.8,13.4;414.3,5.6;418.6,-1.2;424.5,-7.1;430.8,-10.8;439.2,-13.4;468.5,-16.6;476.2,-17.7;482.3,-21.3;487.0,-25.3;491.8,-31.8;494.3,-40.4;494.1,-49.1;492.9,-56.3;489.0,-63.3;481.9,-70.7;473.6,-76.2;462.0,-81.5;447.9,-82.8;341.0,-79.4;326.9,-79.6;313.8,-81.0;305.0,-82.6;168.1,-108.3;159.7,-108.9;154.5,-108.5;149.2,-105.0;145.6,-100.4;141.5,-92.4;139.0,-59.1;138.8,-51.0;141.2,-42.0;148.3,-33.7;159.2,-25.5;167.6,-22.3;182.2,-19.6;240.3,-15.3;252.3,-16.3;260.1,-16.8;270.7,-19.9;314.1,-35.8;324.9,-37.7;336.8,-36.4;347.5,-31.8;355.8,-24.5;361.0,-17.5;365.1,-6.4;374.5,33.0;374.9,46.6;372.5,54.2;365.7,62.0;359.4,65.0;346.9,67.4;321.3,70.2;313.5,73.6;307.6,77.7;304.5,83.1;302.8,89.0;304.5,124.6;302.0,134.4;298.9,139.8;293.0,145.1;287.9,148.2;279.4,150.7;271.4,150.3;264.7,148.0;257.7,144.2;16.3,-55.0",
+    elev:"232,232,232,232,232,232,232,238,238,238,238,238,238,238,238,238,238,238,238,238,238,233,233,233,234,234,234,234,234,234,234,234,238,238,238,238,238,238,240,240,240,240,240,243,243,243,243,243,243,243,242,242,242,242,242,246,246,246,246,246,247,247,247,239,239,239,249,249,252,252,252,252,252,247,247,247,247,247,245,245,245,245,245,243,238,238,238,236,236,236,236,236,236,236,236,236,236,230,230,230,230,230,236,227,227,227,227,227,230,230,231,231,231,233,233,233,239,239,239,239,237,237,237,237,237,237,237,237,237,237,237,237,237,237,238,238,238,238,238,238,240,240,240,240,240,247,247,247,247,247,247,247,247,247,240"},
+  test:{name:'測試賽道',cp:CP}
+};
+if(!TRACKS[S.track])S.track='lihpao';
+function buildTrack(def){
+  const px=[],pz=[],py=[];
+  if(def.cp){
+    const CPs=def.cp,n=CPs.length;
+    for(let i=0;i<n;i++){
+      const p0=CPs[(i+n-1)%n],p1=CPs[i],p2=CPs[(i+1)%n],p3=CPs[(i+2)%n];
+      const m=Math.max(4,Math.round(Math.hypot(p2[0]-p1[0],p2[1]-p1[1])/4));
+      for(let j=0;j<m;j++){const t=j/m;px.push(cr(p0[0],p1[0],p2[0],p3[0],t));pz.push(cr(p0[1],p1[1],p2[1],p3[1],t));py.push(cr(p0[2],p1[2],p2[2],p3[2],t));}
+    }
+  }else{
+    // 折線每 2 公尺補點 → 沿線做高斯平滑把折角修圓 → 每 4 公尺取一點；高程用 80 公尺的平滑（原始資料很粗）
+    const P=def.poly.split(';').map(q=>q.split(',').map(Number)),E=def.elev.split(',').map(Number),n=P.length,dx=[],dz=[],dy=[];let startIdx=0;
+    for(let i=0;i<n;i++){const a=P[i],b=P[(i+1)%n],l=Math.hypot(b[0]-a[0],b[1]-a[1]),m=Math.max(1,Math.round(l/2));
+      if(i===def.startNode)startIdx=dx.length+Math.round(def.startOff/l*m);
+      for(let j=0;j<m;j++){const t=j/m;dx.push(a[0]+(b[0]-a[0])*t);dz.push(-(a[1]+(b[1]-a[1])*t));dy.push(E[i]+(E[(i+1)%n]-E[i])*t);}}
+    const M=dx.length,gs=(arr,sig)=>{const r=Math.ceil(sig*3),o=new Float64Array(M);for(let i=0;i<M;i++){let sm=0,w=0;for(let k=-r;k<=r;k++){const g=Math.exp(-k*k/(2*sig*sig));sm+=g*arr[((i+k)%M+M)%M];w+=g;}o[i]=sm/w;}return o;};
+    const sx=gs(dx,3),sz=gs(dz,3),sy=gs(dy,40);let y0=1e9;for(let i=0;i<M;i++)y0=Math.min(y0,sy[i]);
+    for(let k=0;k<M-1;k+=2){const i=(startIdx+k)%M;px.push(sx[i]);pz.push(sz[i]);py.push(sy[i]-y0);}
+  }
+  const N=px.length,tx=new Float64Array(N),tz=new Float64Array(N),nx=new Float64Array(N),nz=new Float64Array(N),
+    len=new Float64Array(N),cum=new Float64Array(N+1),kap=new Float64Array(N),slope=new Float64Array(N),psi=new Float64Array(N);
+  for(let i=0;i<N;i++){
+    const a=(i+N-1)%N,b=(i+1)%N;let dx=px[b]-px[a],dz=pz[b]-pz[a];const l=Math.hypot(dx,dz);dx/=l;dz/=l;
+    tx[i]=dx;tz[i]=dz;nx[i]=dz;nz[i]=-dx;psi[i]=Math.atan2(-dz,dx);
+    len[i]=Math.hypot(px[b]-px[i],pz[b]-pz[i]);slope[i]=(py[b]-py[a])/l;
+  }
+  for(let i=0;i<N;i++)cum[i+1]=cum[i]+len[i];
+  const raw=new Float64Array(N);
+  for(let i=0;i<N;i++){const b=(i+1)%N;let d=psi[b]-psi[i];while(d>Math.PI)d-=2*Math.PI;while(d<-Math.PI)d+=2*Math.PI;raw[i]=d/len[i];}
+  for(let i=0;i<N;i++){let sm=0;for(let k=-3;k<=3;k++)sm+=raw[((i+k)%N+N)%N];kap[i]=sm/7;}
+  return{N,px,pz,py,tx,tz,nx,nz,len,cum,kap,slope,psi,L:cum[N],name:def.name,real:def.real||null};
+}
+let T=buildTrack(TRACKS[S.track]);
+const loc={i:0,t:0,s:0,lat:0,y:0,slope:0,tx:1,tz:0,nx:0,nz:-1};
+function locate(x,z,hint,full){
+  const N=T.N;let best=0,bd=1e30,bt=0;const k0=full?0:-8,k1=full?N-1:14;
+  for(let k=k0;k<=k1;k++){
+    const i=((hint+k)%N+N)%N,j=(i+1)%N,ax=T.px[i],az=T.pz[i],dx=T.px[j]-ax,dz=T.pz[j]-az;
+    const t=clamp(((x-ax)*dx+(z-az)*dz)/(dx*dx+dz*dz),0,1),ex=x-(ax+dx*t),ez=z-(az+dz*t),d=ex*ex+ez*ez;
+    if(d<bd){bd=d;best=i;bt=t;}
+  }
+  const i=best,j=(i+1)%N,dx=T.px[j]-T.px[i],dz=T.pz[j]-T.pz[i],l=T.len[i];
+  loc.i=i;loc.t=bt;loc.s=T.cum[i]+bt*l;loc.tx=dx/l;loc.tz=dz/l;loc.nx=dz/l;loc.nz=-dx/l;
+  loc.lat=(x-(T.px[i]+dx*bt))*loc.nx+(z-(T.pz[i]+dz*bt))*loc.nz;
+  loc.y=T.py[i]+(T.py[j]-T.py[i])*bt;loc.slope=T.slope[i]+(T.slope[j]-T.slope[i])*bt;
+  return loc;
+}
+function trackDist(x,z){let bd=1e30,bi=0;for(let i=0;i<T.N;i+=2){const d=(x-T.px[i])**2+(z-T.pz[i])**2;if(d<bd){bd=d;bi=i;}}return[Math.sqrt(bd),bi];}
+function terrainH(x,z){ // 以賽道高度做反距離加權，並壓低 1 公尺
+  let sw=0,sh=0,dmin=1e30;
+  for(let i=0;i<T.N;i+=2){const d2=(x-T.px[i])**2+(z-T.pz[i])**2+1;const w=1/(d2*d2);sw+=w;sh+=w*T.py[i];if(d2<dmin)dmin=d2;}
+  const d=Math.sqrt(dmin),far=clamp((d-30)/120,0,1);
+  return sh/sw-1+far*(Math.sin(x*0.021)+Math.cos(z*0.017)+Math.sin((x+z)*0.011))*4;
+}
+
+/* ---------------- 車輛物理（真實單位） ---------------- */
+const Gv=9.81,kmh=v=>v/3.6;
+// 每台車一份規格。vpr = 各檔「每 1 轉對應的車速」(m/s per rpm)；TQ = 引擎扭力曲線 [轉速, Nm]
+const CARS={
+  // 2014 IS300h：2.5 升直四 133 kW + 馬達輔助 31 kW，E-CVT（六段為原車撥片的模擬檔位）
+  is300h:{name:'IS300h',ecvt:true,m:1760,L:2.8,a:1.37,b:1.43,h:0.5,Iz:3300,CdA:0.60,Crr:0.012,
+    Pe:133e3,Pm:31e3,eff:0.88,Fmax:6500,batt:1.8e6,vlim:kmh(200),
+    mu:1.0,Bf:11.5,Br:14,C:1.4,gf:0.97,gr:1.03,ls:0.12,kx:1.10,kxd:1.10,steerMax:0.56,bias:0.72,brakeG:12.5,
+    TQ:[[1000,150],[2000,185],[3000,203],[4200,221],[5400,221],[6000,212],[6700,178]],
+    vpr:[50,80,112,146,182,225].map(v=>kmh(v)/6000),idle:1000,redline:6500,upRpm:6200,kdRpm:5600,coastRpm:1900,cruiseRpm:3800,lag:0,
+    snd:{harm:n=>{const o=n/2;return n%4===0?1/Math.pow(o/2,1.2):(n%2===0?0.09/Math.pow(o,0.5):0.03)*(n%3===0?-1:1);},
+      body:[180,0.10],top:[700,0.28],level:1,whine:true,turbo:false,pops:false}},
+  // 2016 C63 S Coupe（C205）：4.0 升 V8 雙渦輪 375 kW / 700 Nm，七速 MCT，齒比 4.38–0.73、終傳 2.82
+  // 車重 1800 kg（含駕駛），前 255/35 R19、後 285/30 R19。目標：0–100 km/h 3.9 秒、0–200 km/h 12.4 秒
+  c63s:{name:'C63 S Coupe',ecvt:false,m:1810,L:2.84,a:1.306,b:1.534,h:0.5,Iz:3450,CdA:0.76,Crr:0.013,
+    Pe:375e3,Pm:0,eff:0.85,Fmax:22000,batt:0,vlim:kmh(250),
+    mu:1.06,Bf:12.5,Br:15,C:1.4,gf:0.97,gr:1.03,ls:0.12,kx:1.10,kxd:1.32,steerMax:0.56,bias:0.68,brakeG:13,
+    TQ:[[1000,350],[1500,600],[1750,700],[4500,700],[5000,690],[5500,651],[6250,573],[7000,470],[7200,400]],
+    vpr:[4.38,2.86,1.92,1.37,1.00,0.82,0.73].map(r=>0.325*2*Math.PI/60/(r*2.82)),idle:800,redline:7000,upRpm:6800,kdRpm:6000,coastRpm:2200,cruiseRpm:4200,lag:0.28,
+    // 十字曲軸 V8：點火階次 4 最強，加上兩排汽缸排氣不等間隔造成的半階（0.5、1.5、2.5…）才有低沉的隆隆聲
+    snd:{harm:n=>({1:.35,2:.3,3:.5,4:.55,5:.45,6:.3,7:.3,8:1,9:.12,10:.15,11:.12,12:.3,16:.35,24:.15,32:.08})[n]||0.04,
+      body:[140,0.085],top:[500,0.20],level:1.25,whine:false,turbo:true,pops:true,
+      // 逐次點火脈衝合成的三段循環（低、中、高轉）。irr = 每一下爆發的強弱差，weak = 偶爾特別弱的一下（怠速的「水滾聲」來源）
+      pulse:[{rpm:1000,cycles:16,irr:0.38,weak:0.14,jit:0.10,resL:92,resR:108,tau:0.024,noise:0.10,bright:0.5,seed:11},
+             {rpm:2800,cycles:32,irr:0.22,weak:0.04,jit:0.06,resL:118,resR:136,tau:0.011,noise:0.14,bright:0.9,seed:12},
+             {rpm:5600,cycles:64,irr:0.14,weak:0,jit:0.04,resL:150,resR:172,tau:0.0062,noise:0.20,bright:1.3,seed:13}]}}
+};
+function torque(TQ,rpm){if(rpm<=TQ[0][0])return TQ[0][1];for(let i=1;i<TQ.length;i++)if(rpm<=TQ[i][0]){const a=TQ[i-1],b=TQ[i];return a[1]+(b[1]-a[1])*(rpm-a[0])/(b[0]-a[0]);}return TQ[TQ.length-1][1];}
+function newCar(spec){return{P:spec||CARS[S.carId],x:0,z:0,y:0,psi:0,vx:0,vy:0,r:0,steer:0,axf:0,ayf:0,rpm:900,soc:0.6,hint:0,s:0,lat:0,slope:0,
+  surf:0,util:0,hit:0,rev:0,stopT:0,free:false,pitch:0,stuck:0,esc:0,mode:'D',gear:1,shiftT:0,boost:0};}
+function placeCar(c,s,lat){
+  s=((s%T.L)+T.L)%T.L;let i=0;while(i<T.N-1&&T.cum[i+1]<=s)i++;
+  const t=(s-T.cum[i])/T.len[i],j=(i+1)%T.N;
+  c.x=T.px[i]+(T.px[j]-T.px[i])*t+T.nx[i]*lat;c.z=T.pz[i]+(T.pz[j]-T.pz[i])*t+T.nz[i]*lat;
+  c.psi=Math.atan2(-(T.pz[j]-T.pz[i]),T.px[j]-T.px[i]);c.vx=c.vy=c.r=c.steer=c.axf=c.ayf=0;c.hint=i;c.rev=0;c.stopT=0;c.stuck=0;c.gear=1;c.shiftT=0;c.boost=0;
+  const l=locate(c.x,c.z,i);c.y=l.y;c.s=l.s;c.lat=l.lat;c.slope=l.slope;
+}
+const steerLimit=(v,P)=>Math.min(P.steerMax,Math.atan(P.L*1.15*P.mu*Gv/Math.max(v*v,9))+0.10);
+function step(c,dt,inp,assist){
+  const P=c.P,cosP=Math.cos(c.psi),sinP=Math.sin(c.psi);
+  const fx=cosP,fz=-sinP,lx=-sinP,lz=-cosP; // 車頭與左側方向
+  let mu=P.mu,slope=0,grass=false;
+  if(!c.free){
+    const al=Math.abs(c.lat);grass=al>SHOULDER;c.surf=al<=ROAD_HW?0:(grass?2:1);
+    if(grass)mu*=0.55;else if(c.surf===1)mu*=0.92;
+    slope=c.slope*(fx*loc.tx+fz*loc.tz);
+  }
+  const v=Math.hypot(c.vx,c.vy);
+  const delta=clamp(inp.steer,-1,1)*steerLimit(v,P);c.steer=delta;
+  // 軸荷（含縱向重量轉移）
+  const Wt=P.m*Gv,dF=P.m*c.axf*P.h/P.L;
+  const Fzf=Math.max(Wt*P.b/P.L-dF,Wt*0.1),Fzr=Math.max(Wt*P.a/P.L+dF,Wt*0.1);
+  let gas=inp.gas,brake=inp.brake;
+  // 停住後持續踩煞車就倒車
+  if(c.vx<0.3&&brake>0.5&&gas<0.1)c.stopT+=dt;else if(c.vx>0.5||brake<0.5)c.stopT=0;
+  c.rev=(c.stopT>0.6||(c.vx<-0.2&&brake>0.5))?1:0;
+  // 渦輪遲滯：增壓跟著油門，但要一點時間才上來
+  if(P.lag)c.boost+=(gas-c.boost)*Math.min(1,dt/(gas>c.boost?P.lag:0.08));else c.boost=gas;
+  // 動力。E-CVT 的 D 檔以功率限制；有檔位時依轉速查扭力曲線
+  const stepped=(c.mode!=='D'||!P.ecvt)&&!c.rev,shiftReq=inp.shift||0,NG=P.vpr.length;inp.shift=0;
+  let Pe=P.Pe,rg=0;
+  if(stepped){
+    if(c.gear>NG)c.gear=NG;
+    if(c.shiftT>0)c.shiftT-=dt;
+    else{
+      const rn=c.vx/P.vpr[c.gear-1],rdn=c.gear>1?c.vx/P.vpr[c.gear-2]:1e9;let ng=c.gear;
+      if(c.mode!=='M6'){
+        if(rn>P.upRpm&&c.gear<NG)ng++;
+        else if(gas<0.5&&rn>P.cruiseRpm&&c.gear<NG)ng++;
+        else if(c.gear>1&&((gas>0.8&&rdn<P.kdRpm)||(rn<P.coastRpm&&rdn<P.kdRpm-600)))ng--;
+      }else{
+        if(shiftReq>0&&c.gear<NG)ng++;
+        else if(shiftReq<0&&c.gear>1&&rdn<P.redline)ng--;
+        else if(rn<P.idle+150&&c.gear>1)ng--;
+      }
+      if(ng!==c.gear){c.gear=ng;c.shiftT=0.14;}
+    }
+    rg=clamp(c.vx/P.vpr[c.gear-1],P.idle,P.redline+200);
+    Pe=rg>=P.redline?0:Math.min(P.Pe,torque(P.TQ,rg)*rg*Math.PI/30)*(P.lag?0.4+0.6*c.boost:1); // 到紅線斷油
+  }
+  const boost=P.ecvt&&c.soc>0.03&&Pe>0?P.Pm:0,Pav=(Pe+boost)*P.eff;
+  let Fd=gas*Math.min(P.Fmax,Pav/Math.max(c.vx,1));
+  if(stepped&&c.shiftT>0)Fd*=0.3;
+  if(c.vx>=P.vlim)Fd=0;
+  if(c.vx<-0.1&&gas>0){Fd=0;brake=Math.max(brake,gas);}
+  let Fb=brake*P.m*P.brakeG;
+  if(c.rev){Fd=0;Fb=0;}
+  if(P.ecvt){
+    if(boost&&gas>0.9&&!c.rev)c.soc-=P.Pm*dt/P.batt;
+    else if(brake>0.1&&c.vx>3)c.soc+=Math.min(25e3,Fb*c.vx*0.4)*dt/P.batt;
+    else if(gas<0.6&&c.soc<0.6)c.soc+=4e3*dt/P.batt;
+    c.soc=clamp(c.soc,0,1);
+  }
+  const bs=c.vx>=0?1:-1;let Fxf=-bs*Fb*P.bias,Fxr=Fd-bs*Fb*(1-P.bias);
+  if(stepped&&gas<0.05&&c.vx>2)Fxr-=(150+900*rg/6000)*(P.ecvt?1:1.6); // 引擎煞車
+  // 輪胎：側向力曲線 + 摩擦橢圓（縱向極限比側向高 kx 倍）
+  let Fyf=0,Fyr=0,uf=0,ur=0,Mesc=0,escDec=0;
+  if(c.vx>1){
+    const af=delta-Math.atan2(c.vy+P.a*c.r,c.vx),ar=-Math.atan2(c.vy-P.b*c.r,c.vx);
+    // 輪胎負載敏感度：軸荷越大，單位抓地力略降
+    const cf=mu*P.gf*(1-P.ls*(Fzf/(Wt*P.b/P.L)-1))*Fzf,cR=mu*P.gr*(1-P.ls*(Fzr/(Wt*P.a/P.L)-1))*Fzr;
+    Fyf=cf*Math.sin(P.C*Math.atan(P.Bf*af));Fyr=cR*Math.sin(P.C*Math.atan(P.Br*ar));
+    const kr=Fxr>0?P.kxd:P.kx; // 後輪：加速時用驅動抓地係數，煞車時用煞車係數
+    if(assist&&c.vx>5){ // 車身穩定：後輪滑移角過大時給回正力矩並略為減速
+      const ex=Math.abs(ar)-0.10;if(ex>0){Mesc=-Math.sign(ar)*Math.min(ex*9e4,9000);escDec=Math.min(ex*20,2);}
+    }
+    if(assist){ // 側向優先：縱向力只用剩下的抓地力（循跡 + ABS）
+      const lf=P.kx*Math.sqrt(Math.max(cf*cf-Fyf*Fyf,cf*cf*0.09)),lr=kr*Math.sqrt(Math.max(cR*cR-Fyr*Fyr,cR*cR*0.09));
+      Fxf=clamp(Fxf,-lf,lf);Fxr=clamp(Fxr,-lr,lr);
+      // 輪胎快到極限時收油門（轉向不足與甩尾控制），自動油門才不會把車推出彎外
+      if(Fxr>0){const sat=Math.max(Math.abs(af)*P.Bf,Math.abs(ar)*P.Br)/2.08;Fxr*=clamp((1.25-sat)*2.5,0.1,1);}
+    }else{ // 縱向優先：摩擦橢圓內側向力被吃掉
+      Fxf=clamp(Fxf,-cf*P.kx,cf*P.kx);Fxr=clamp(Fxr,-cR*kr,cR*kr);
+      Fyf*=Math.sqrt(Math.max(1-(Fxf/(cf*P.kx))**2,0.02));Fyr*=Math.sqrt(Math.max(1-(Fxr/(cR*kr))**2,0.02));
+    }
+    uf=Math.hypot(Fxf/P.kx,Fyf)/cf;ur=Math.hypot(Fxr/kr,Fyr)/cR;
+    uf=Math.max(uf,Math.abs(af)*P.Bf/2.4);ur=Math.max(ur,Math.abs(ar)*P.Br/2.4);
+  }else{const lim=mu*Wt*0.5;Fxf=clamp(Fxf,-lim,lim);Fxr=clamp(Fxr,-lim,lim);}
+  c.util=Math.max(uf,ur);
+  const sgn=c.vx>0.05?1:(c.vx<-0.05?-1:0);
+  const drag=0.5*1.2*P.CdA*c.vx*Math.abs(c.vx)+sgn*(P.Crr*Wt+(grass?0.12*Wt:0));
+  const cd=Math.cos(delta),sd=Math.sin(delta);
+  let axl=(Fxf*cd+Fxr-Fyf*sd-drag)/P.m-Gv*slope-escDec;c.esc=Mesc?1:0;
+  if(c.rev)axl=c.vx>-5?-2.2:0;
+  const ayl=(Fyf*cd+Fxf*sd+Fyr)/P.m,rd=(P.a*(Fyf*cd+Fxf*sd)-P.b*Fyr+Mesc)/P.Iz;
+  const k=Math.min(1,dt*8);c.axf+=(axl-c.axf)*k;c.ayf+=(ayl-c.ayf)*k;
+  const pvx=c.vx;
+  c.vx+=(axl+c.r*c.vy)*dt;c.vy+=(ayl-c.r*c.vx)*dt;c.r+=rd*dt;
+  // 煞車或阻力不會讓車往反方向動
+  if(!c.rev&&pvx>=0&&c.vx<0&&Fd<=0)c.vx=0;
+  if(!c.rev&&Math.abs(c.vx)<0.08&&gas<0.02){c.vx=0;c.vy=0;c.r=0;}
+  // 低速改用運動學模型，避免滑移角發散
+  const kb=clamp((c.vx-1)/4,0,1);
+  if(kb<1){c.r=c.r*kb+(c.vx*Math.tan(delta)/P.L)*(1-kb);c.vy*=kb+(1-kb)*0.9;}
+  c.x+=(c.vx*fx+c.vy*lx)*dt;c.z+=(c.vx*fz+c.vy*lz)*dt;c.psi+=c.r*dt;
+  if(c.psi>Math.PI)c.psi-=2*Math.PI;else if(c.psi<-Math.PI)c.psi+=2*Math.PI;
+  c.hit=0;c.stuck=Math.abs(c.vx)<0.6?c.stuck+dt:0;
+  if(!c.free){
+    const l=locate(c.x,c.z,c.hint);c.hint=l.i;
+    const lim=WALL-CAR_HW;
+    if(Math.abs(l.lat)>lim){ // 護欄：推回並吃掉向外的速度
+      const sg=l.lat>0?1:-1,nX=l.nx*sg,nZ=l.nz*sg,over=Math.abs(l.lat)-lim;
+      c.x-=nX*over;c.z-=nZ*over;
+      const c2=Math.cos(c.psi),s2=Math.sin(c.psi);
+      let wx=c.vx*c2+c.vy*-s2,wz=c.vx*-s2+c.vy*-c2;const vn=wx*nX+wz*nZ;
+      if(vn>0){wx-=1.15*vn*nX;wz-=1.15*vn*nZ;wx*=0.96;wz*=0.96;c.hit=vn;c.r*=0.4;
+        c.vx=wx*c2+wz*-s2;c.vy=wx*-s2+wz*-c2;}
+      locate(c.x,c.z,c.hint);
+    }
+    c.s=loc.s;c.lat=loc.lat;c.y=loc.y;c.slope=loc.slope;
+    c.pitch=Math.atan(loc.slope*(Math.cos(c.psi)*loc.tx-Math.sin(c.psi)*loc.tz));
+  }
+  // 轉速：有檔位時跟車速走；E-CVT 的 D 檔跟功率需求走
+  let tr,rate=3.2;
+  if(c.rev)tr=1500;
+  else if(stepped){tr=Math.min(P.redline+200,Math.max(c.vx/P.vpr[c.gear-1],gas>0.1?P.idle+400+1200*gas:P.idle));rate=16;}
+  else tr=gas>0.03?1500+4300*Math.pow(gas,0.6)+Math.min(c.vx,50)*4:(v>2?1050:900);
+  c.rpm+=(tr-c.rpm)*Math.min(1,dt*rate);
+}
+
+/* ---------------- 自動駕駛（測試與示範用，之後是參考車手的基礎） ---------------- */
+const botOut={steer:0,gas:0,brake:0};
+function botInput(c){
+  const P=c.P,v=Math.max(c.vx,0),N=T.N,d=6+0.55*v+Math.max(0,v-30)*0.6;
+  let i=c.hint,acc=-(c.s-T.cum[c.hint]),vcap=1e9,tgt=-1;
+  for(let k=0;k<200&&acc<340;k++){
+    const ii=(i+k)%N;
+    if(tgt<0&&acc>=d)tgt=ii;
+    const kk=Math.abs(T.kap[ii]);
+    if(kk>1e-4&&acc>=0){const va=Math.sqrt(0.80*P.mu*Gv/kk),cap=Math.sqrt(va*va+2*6.0*Math.max(acc-4,0));if(cap<vcap)vcap=cap;}
+    acc+=T.len[ii];
+  }
+  if(tgt<0)tgt=(i+10)%N;
+  const dx=T.px[tgt]-c.x,dz=T.pz[tgt]-c.z,cp=Math.cos(c.psi),sp=Math.sin(c.psi);
+  const fxl=dx*cp+dz*-sp,lyl=dx*-sp+dz*-cp,dd=fxl*fxl+lyl*lyl;
+  botOut.steer=clamp(Math.atan(2*P.L*lyl/dd)/steerLimit(v,P),-1,1);
+  if(v>vcap+0.5){botOut.gas=0;botOut.brake=clamp((v-vcap)/4,0.15,1);}
+  else{botOut.brake=0;botOut.gas=clamp((vcap-v)/2,0,1)*clamp((1-Math.abs(c.ayf)/(P.mu*Gv*0.95))*3,0.05,1);} // 側向 G 越高油門越收
+  return botOut;
+}
+
+/* ---------------- 比賽狀態 ---------------- */
+if(!CARS[S.carId])S.carId='is300h';
+const car=newCar();
+let NTR=Math.ceil(T.L/10)+2;
+const race={started:false,paused:true,lapT:0,timing:false,half:false,last:0,best:0,laps:0,topV:0,lapTop:0,
+  sec:0,secStart:0,secCls:['','',''],bestSec:[0,0,0],cur:new Float32Array(NTR),bestTr:null};
+function setCar(id){S.carId=id;car.P=CARS[id];gridStart();race.last=race.best=0;race.laps=0;race.topV=0;race.bestSec=[0,0,0];race.bestTr=null;inp.steer=inp.gas=inp.brake=0;}
+function setTrack(id){
+  S.track=id;T=buildTrack(TRACKS[id]);NTR=Math.ceil(T.L/10)+2;race.cur=new Float32Array(NTR);
+  race.last=race.best=0;race.laps=0;race.topV=0;race.bestSec=[0,0,0];race.bestTr=null;
+  if(glOK)sceneTris=buildWorld();
+  drawMini();gridStart();inp.steer=inp.gas=inp.brake=0;hudSlow();
+}
+function lapReset(){race.lapT=0;race.half=false;race.lapTop=0;race.sec=0;race.secStart=0;race.secCls=['','',''];race.cur.fill(0);}
+function gridStart(){placeCar(car,T.L-30,0);race.timing=false;lapReset();car.soc=0.6;}
+gridStart();
+const inp={steer:0,gas:0,brake:0};
+const PH=1/240;let phAcc=0;
+function tick(dt,getInput){
+  phAcc+=dt;let n=0;
+  car.mode=car.P.ecvt?S.gear:(S.gear==='M6'?'M6':'A6');
+  while(phAcc>=PH&&n<24){
+    const ps=car.s;getInput(PH);step(car,PH,inp,S.assist);phAcc-=PH;n++;
+    const L=T.L,v=car.vx*3.6;if(v>race.lapTop)race.lapTop=v;
+    const lapEnd=ps>L*0.8&&car.s<L*0.2&&car.vx>0;
+    if(race.timing){
+      race.lapT+=PH;
+      const si=lapEnd?3:Math.min(2,(car.s/(L/3))|0);
+      if(si===race.sec+1){ // 分段完成：比自己最佳分段快是綠色，慢是黃色
+        const t=race.lapT-race.secStart,bst=race.bestSec[race.sec];race.secCls[race.sec]=(!bst||t<=bst)?'g':'y';
+        if(race.half||race.sec<2){if(!bst||t<bst)race.bestSec[race.sec]=t;}
+        race.secStart=race.lapT;race.sec=si;}
+      if(!lapEnd){const ci=(car.s/10)|0;if(!(race.cur[ci]>0))race.cur[ci]=race.lapT;}
+    }
+    if(car.s>L*0.45&&car.s<L*0.55)race.half=true;
+    if(lapEnd){
+      if(race.timing&&race.half){race.last=race.lapT;race.laps++;race.topV=race.lapTop;
+        if(!race.best||race.lapT<race.best){race.best=race.lapT;race.bestTr=race.cur.slice();race.bestTr[NTR-1]=race.lapT;}}
+      race.timing=true;lapReset();
+    }
+  }
+  if(n===24)phAcc=0;
+}
+
+/* ---------------- 輸入 ---------------- */
+const ptr=new Map(),keys={};
+const tilt={val:0,seen:false};let shiftQ=0;
+const inRect=(r,x,y)=>r&&x>=r[0]&&x<=r[2]&&y>=r[1]&&y<=r[3];
+function flash(id){const e=$(id);e.classList.add('on');setTimeout(()=>e.classList.remove('on'),130);}
+const touchEl=$('touch');
+touchEl.addEventListener('pointerdown',e=>{
+  if(S.gear==='M6'){const nx=e.clientX/innerWidth,ny=e.clientY/innerHeight;
+    if(inRect(ZR.Pd,nx,ny)){shiftQ=-1;flash('zPd');e.preventDefault();return;}
+    if(inRect(ZR.Pu,nx,ny)){shiftQ=1;flash('zPu');e.preventDefault();return;}}
+  try{touchEl.setPointerCapture(e.pointerId);}catch(_){ }ptr.set(e.pointerId,{x:e.clientX,y:e.clientY,sx:e.clientX});e.preventDefault();});
+touchEl.addEventListener('pointermove',e=>{const p=ptr.get(e.pointerId);if(p){p.x=e.clientX;p.y=e.clientY;}});
+for(const ev of['pointerup','pointercancel','lostpointercapture'])touchEl.addEventListener(ev,e=>ptr.delete(e.pointerId));
+touchEl.addEventListener('contextmenu',e=>e.preventDefault());
+addEventListener('keydown',e=>{if(!e.repeat){if(e.code==='KeyE')shiftQ=1;if(e.code==='KeyQ')shiftQ=-1;}keys[e.code]=1;if(e.code.startsWith('Arrow')||e.code==='Space')e.preventDefault();});
+addEventListener('keyup',e=>{keys[e.code]=0;});
+addEventListener('blur',()=>{ptr.clear();for(const k in keys)keys[k]=0;});
+function onMotion(e){
+  const g=e.accelerationIncludingGravity;if(!g||g.x==null)return;tilt.seen=true;
+  const ang=(screen.orientation&&screen.orientation.angle)||0;let a;
+  if(ang===90)a=Math.atan2(-g.y,Math.hypot(g.x,g.z));
+  else if(ang===270||ang===-90)a=Math.atan2(g.y,Math.hypot(g.x,g.z));
+  else a=Math.atan2(g.x,Math.hypot(g.y,g.z));
+  tilt.val=clamp(a/0.42,-1,1)*(S.tiltInv?-1:1);
+}
+let motionOn=false;
+function enableMotion(){
+  if(motionOn)return;motionOn=true;
+  const add=()=>addEventListener('devicemotion',onMotion);
+  try{if(typeof DeviceMotionEvent!=='undefined'&&DeviceMotionEvent.requestPermission)DeviceMotionEvent.requestPermission().then(r=>{if(r==='granted')add();}).catch(()=>{});else add();}catch(e){}
+  setTimeout(()=>{if(S.ctrl==='tilt'&&!tilt.seen)note('這個頁面讀不到手機的傾斜感應（預覽頁的限制），先用按鍵或滑動方向盤。',6000);},1800);
+}
+const raw={l:0,r:0,g:0,b:0,w:null};
+function readRaw(){
+  raw.l=raw.r=raw.g=raw.b=0;raw.w=null;const w=innerWidth;
+  for(const p of ptr.values()){
+    const nx=p.x/w,sn=p.sx/w;
+    if(S.ctrl==='wheel'&&sn<0.5){raw.w=clamp((p.x-p.sx)/(w*0.15),-1,1);continue;}
+    if(nx<0.46){if(S.ctrl==='buttons'){if(nx<ZR.splitL)raw.l=1;else raw.r=1;}else if(S.ctrl==='tilt')raw.b=1;continue;}
+    if(nx>=0.54){if(S.auto||nx<ZR.splitG)raw.b=1;else raw.g=1;}
+  }
+  if(keys.ArrowLeft||keys.KeyA)raw.l=1;if(keys.ArrowRight||keys.KeyD)raw.r=1;
+  if(keys.ArrowUp||keys.KeyW)raw.g=1;if(keys.ArrowDown||keys.KeyS||keys.Space)raw.b=1;
+}
+function playerInput(dt){
+  if(shiftQ){inp.shift=shiftQ;shiftQ=0;}
+  let tgt,rate;
+  if(raw.w!==null){tgt=-raw.w;rate=7;}
+  else if(S.ctrl==='tilt'&&tilt.seen&&!raw.l&&!raw.r){tgt=tilt.val;rate=7;}
+  else{tgt=raw.l-raw.r;rate=tgt===0?4.5:(Math.sign(tgt)!==Math.sign(inp.steer)&&inp.steer!==0?6:2.6);}
+  inp.steer+=clamp(tgt-inp.steer,-rate*dt,rate*dt);
+  const g=S.auto?(raw.b?0:1):raw.g;
+  inp.gas+=clamp(g-inp.gas,-8*dt,5*dt);inp.brake+=clamp(raw.b-inp.brake,-10*dt,7*dt);
+}
+function recover(c){const l=locate(c.x,c.z,c.hint,true);placeCar(c,l.s,0);}
+function demoInput(){if(car.stuck>2)recover(car);const b=botInput(car);inp.steer=b.steer;inp.gas=b.gas*0.85;inp.brake=b.brake;}
+
+/* ---------------- WebGL ---------------- */
+const cv=$('gl');
+const gl=cv.getContext('webgl',{antialias:false,alpha:false,depth:false,powerPreference:'high-performance'});
+let glInfo='無';
+if(!gl){$('diag').textContent='這個瀏覽器無法啟動 WebGL，遊戲畫面無法顯示。';}
+const VS=`attribute vec3 aPos;attribute vec2 aUV;attribute vec3 aCol;uniform mat4 uMVP;uniform vec3 uOff;uniform vec2 uSnap;uniform vec2 uFog;
+varying vec2 vUV;varying vec3 vCol;varying float vFog;
+void main(){vec4 p=uMVP*vec4(aPos+uOff,1.0);
+if(p.w>0.01){vec2 s=p.xy/p.w;s=floor(s*uSnap+0.5)/uSnap;p.xy=s*p.w;}
+gl_Position=p;vUV=aUV;vCol=aCol;vFog=clamp((p.w-uFog.x)/(uFog.y-uFog.x),0.0,1.0);}`;
+const FS=`#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec2 vUV;varying vec3 vCol;varying float vFog;uniform sampler2D uTex;uniform vec3 uFogCol;uniform float uFogOn;
+void main(){vec4 c=texture2D(uTex,vUV);if(c.a<0.5)discard;vec3 col=c.rgb*vCol;gl_FragColor=vec4(mix(col,uFogCol,vFog*uFogOn),1.0);}`;
+const VS2=`attribute vec2 aP;varying vec2 vUV;uniform float uFlip;void main(){vUV=vec2(aP.x*0.5+0.5,0.5+aP.y*0.5*uFlip);gl_Position=vec4(aP,0.0,1.0);}`;
+const FS2=`precision mediump float;varying vec2 vUV;uniform sampler2D uTex;uniform vec2 uRes;uniform float uDither;
+float b2(vec2 a){a=floor(a);return fract(a.x/2.0+a.y*a.y*0.75);}
+void main(){vec4 c=texture2D(uTex,vUV);
+if(uDither>0.5){vec2 p=floor(vUV*uRes);float d=b2(0.5*p)*0.25+b2(p);c.rgb=floor(c.rgb*31.0+d)/31.0;}
+gl_FragColor=c;}`;
+function prog(vs,fs,attrs){const p=gl.createProgram();attrs.forEach((n,i)=>gl.bindAttribLocation(p,i,n));for(const[t,s]of[[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){const sh=gl.createShader(t);gl.shaderSource(sh,s);gl.compileShader(sh);
+  if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(sh));gl.attachShader(p,sh);}
+  gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));return p;}
+function tex(w,h,draw,o){
+  o=o||{};const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');draw(x,w,h);
+  const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,c);
+  const wrap=o.clamp?gl.CLAMP_TO_EDGE:gl.REPEAT;
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,o.clampS?gl.CLAMP_TO_EDGE:wrap);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,wrap);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);texList.push(t);
+  if(o.mip){gl.generateMipmap(gl.TEXTURE_2D);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST_MIPMAP_NEAREST);}
+  else gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+  return t;
+}
+const FONT={'0':'111101101101111','1':'010110010010111','2':'111001111100111','3':'111001111001111','4':'101101111001001','5':'111100111001111',
+'6':'111100111101111','7':'111001001010010','8':'111101111101111','9':'111101111001111','K':'101110100110101','M':'111111101101101','H':'101101111101101','/':'001001010100100','D':'110101101101110','R':'110101110101101',' ':'000000000000000'};
+function pxText(x,str,X,Y,s,col){x.fillStyle=col;for(const ch of str){const g=FONT[ch]||FONT[' '];for(let i=0;i<15;i++)if(g[i]==='1')x.fillRect(X+(i%3)*s,Y+((i/3)|0)*s,s,s);X+=4*s;}}
+
+const FOG=[0.74,0.82,0.88];
+const batches=[],texList=[];let P1,P2,quadBuf,U1={},U2={};
+function B(texture,o){const b=Object.assign({tex:texture,d:[],sky:false,fog:true,decal:false},o||{});batches.push(b);return b;}
+function quad(b,A,Bp,C,D,u0,v0,u1,v1,u2,v2,u3,v3,col){
+  const c=col||[1,1,1],d=b.d,fu=Math.floor(Math.min(u0,u1,u2,u3)),fv=Math.floor(Math.min(v0,v1,v2,v3));
+  u0-=fu;u1-=fu;u2-=fu;u3-=fu;v0-=fv;v1-=fv;v2-=fv;v3-=fv;
+  d.push(A[0],A[1],A[2],u0,v0,c[0],c[1],c[2], Bp[0],Bp[1],Bp[2],u1,v1,c[0],c[1],c[2], C[0],C[1],C[2],u2,v2,c[0],c[1],c[2],
+         A[0],A[1],A[2],u0,v0,c[0],c[1],c[2], C[0],C[1],C[2],u2,v2,c[0],c[1],c[2], D[0],D[1],D[2],u3,v3,c[0],c[1],c[2]);
+}
+function buildWorld(){
+  for(const b of batches)gl.deleteBuffer(b.vbo);batches.length=0;for(const t of texList)gl.deleteTexture(t);texList.length=0;
+  const R=rng(7),N=T.N;
+  const tRoad=tex(64,64,(x,w,h)=>{for(let j=0;j<h;j++)for(let i=0;i<w;i++){const g=52+((R()*14)|0)-(Math.abs(i-32)<12?5:0);x.fillStyle=`rgb(${g},${g},${g+5})`;x.fillRect(i,j,1,1);}
+    x.fillStyle='#e8e8e0';x.fillRect(1,0,2,h);x.fillRect(w-3,0,2,h);},{mip:true,clampS:true});
+  const tGrass=tex(32,32,(x,w,h)=>{for(let j=0;j<h;j++)for(let i=0;i<w;i++){const r=R();x.fillStyle=r<0.5?'#3f7a35':(r<0.85?'#4a8a3c':'#35692e');x.fillRect(i,j,1,1);}},{mip:true});
+  const tCurb=tex(8,32,(x,w,h)=>{x.fillStyle='#d8322a';x.fillRect(0,0,w,h/2);x.fillStyle='#f0f0ea';x.fillRect(0,h/2,w,h/2);},{mip:true});
+  const tWall=tex(32,16,(x,w,h)=>{x.fillStyle='#b9bec6';x.fillRect(0,0,w,h);x.fillStyle='#7d838c';x.fillRect(0,5,w,1);x.fillRect(0,10,w,1);
+    x.fillStyle='#d8322a';x.fillRect(0,0,16,3);x.fillStyle='#f0f0ea';x.fillRect(16,0,16,3);x.fillStyle='#565b63';x.fillRect(0,0,1,h);},{mip:true});
+  const tTree=tex(32,64,(x,w,h)=>{x.clearRect(0,0,w,h);x.fillStyle='#4b3524';x.fillRect(14,48,4,16);
+    for(let j=2;j<52;j++){const half=2+((j%17)/17)*9+j*0.11;for(let i=0;i<w;i++)if(Math.abs(i-15.5)<half){const r=R();x.fillStyle=r<0.4?'#1f5a2c':(r<0.8?'#2a6e34':'#174722');x.fillRect(i,j,1,1);}}},{clamp:true});
+  const tBoard=tex(32,64,(x,w,h)=>{x.clearRect(0,0,w,h);['150','100','50'].forEach((s,k)=>{x.fillStyle='#f4f4ee';x.fillRect(0,k*16,32,16);x.fillStyle='#111';x.fillRect(0,k*16,32,1);x.fillRect(0,k*16+15,32,1);
+    pxText(x,s,(32-s.length*8+2)/2|0,k*16+3,2,'#111');});},{clamp:true});
+  const tChk=tex(16,16,(x,w,h)=>{for(let j=0;j<2;j++)for(let i=0;i<2;i++){x.fillStyle=(i+j)%2?'#f0f0ea':'#15161a';x.fillRect(i*8,j*8,8,8);}},{mip:true});
+  const tSky=tex(2,64,(x,w,h)=>{for(let j=0;j<h;j++){const t=Math.min(1,j/45),c=[0.22+(FOG[0]-0.22)*t*t,0.42+(FOG[1]-0.42)*t*t,0.74+(FOG[2]-0.74)*t*t];
+    x.fillStyle=`rgb(${c.map(v=>(v*255)|0).join(',')})`;x.fillRect(0,j,w,1);}},{clamp:true});
+  const tMtn=tex(256,32,(x,w,h)=>{x.clearRect(0,0,w,h);let y=16;const hs=[];for(let i=0;i<w;i++){y+=(R()-0.5)*3;y=clamp(y,5,26);hs.push(y);}
+    for(let i=0;i<w;i++){const yy=hs[i]|0;x.fillStyle='#8fa3b8';x.fillRect(i,yy,1,h-yy);x.fillStyle='#a9bac9';x.fillRect(i,yy,1,2);}
+    },{});
+  gl.bindTexture(gl.TEXTURE_2D,tMtn);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  const crowd=alt=>tex(64,64,(x,w,h)=>{const A=rng(99),J=rng(5);x.fillStyle='#23262e';x.fillRect(0,0,w,h);
+    const shirts=['#d8322a','#f0f0ea','#2a62c8','#ffb000','#2e9a55','#9a4fc0','#e87a2a','#1d1f25','#58c4d8'],skin=['#f1c9a0','#d9a273','#b97f55','#f6d9bd'];
+    for(let r=0;r<8;r++){const y0=r*8;x.fillStyle='#3a3e49';x.fillRect(0,y0+7,w,1);
+      for(let c=0;c<16;c++){const a=A(),b=A(),k=A(),j=J();if(a>0.92)continue;const px=c*4,dy=(alt&&j<0.45)?-1:0;
+        x.fillStyle=shirts[(b*shirts.length)|0];x.fillRect(px,y0+4+dy,3,3);
+        x.fillStyle=skin[(k*skin.length)|0];x.fillRect(px+1,y0+2+dy,2,2);
+        if(alt&&j<0.2){x.fillRect(px,y0+2+dy,1,2);x.fillRect(px+3,y0+2+dy,1,2);}}}},{mip:true});
+  const tWhite=tex(2,2,(x,w,h)=>{x.fillStyle='#fff';x.fillRect(0,0,w,h);},{});
+  const bSky=B(tSky,{sky:true,fog:false}),bMtn=B(tMtn,{sky:true,fog:false});
+  const bCrowd=B(crowd(false),{alt:crowd(true)}),bFlat=B(tWhite);
+  // 看台：沿賽道兩側每 72 公尺一座 60 公尺長的階梯看台，彎內側半徑太小的地方不放
+  // 看台後緣不能壓到別段賽道的護欄：離其他路段中心線要有 17 公尺以上
+  const clr=(i,lat)=>{const x=T.px[i]+T.nx[i]*lat,z=T.pz[i]+T.nz[i]*lat;let m=1e18;for(let j=0;j<N;j+=2){let ds=Math.abs(T.cum[j]-T.cum[i]);ds=Math.min(ds,T.L-ds);if(ds<70)continue;const d2=(x-T.px[j])**2+(z-T.pz[j])**2;if(d2<m)m=d2;}return Math.sqrt(m);};
+  const okS=[new Uint8Array(N),new Uint8Array(N)];for(let i=0;i<N;i++)for(let q=0;q<2;q++){const sg=q?-1:1;okS[q][i]=(clr(i,sg*28)>17&&clr(i,sg*20)>17)?1:0;}
+  const SF=17,SB=26,standAt=(ii,sg)=>(T.cum[ii]%72)<60&&sg*T.kap[ii]<1/70&&sg*T.kap[(ii+1)%N]<1/70&&okS[sg>0?0:1][ii]&&okS[sg>0?0:1][(ii+1)%N];
+  const bTer=B(tGrass),bRoad=B(tRoad),bCurb=B(tCurb),bVerge=B(tGrass),bWall=B(tWall),bChk=B(tChk,{decal:true}),bTree=B(tTree),bBoard=B(tBoard);
+  // 天空與遠山（跟著相機移動）
+  for(let i=0;i<16;i++){const a0=i/16*Math.PI*2,a1=(i+1)/16*Math.PI*2,r=1000,rm=900;
+    quad(bSky,[Math.cos(a0)*r,500,Math.sin(a0)*r],[Math.cos(a1)*r,500,Math.sin(a1)*r],[Math.cos(a1)*r,-200,Math.sin(a1)*r],[Math.cos(a0)*r,-200,Math.sin(a0)*r],0,0,1,0,1,1,0,1);
+    quad(bMtn,[Math.cos(a0)*rm,95,Math.sin(a0)*rm],[Math.cos(a1)*rm,95,Math.sin(a1)*rm],[Math.cos(a1)*rm,-8,Math.sin(a1)*rm],[Math.cos(a0)*rm,-8,Math.sin(a0)*rm],i/4,0,(i+1)/4,0,(i+1)/4,1,i/4,1);}
+  const E=(i,lat,dy)=>[T.px[i]+T.nx[i]*lat,T.py[i]+(dy||0),T.pz[i]+T.nz[i]*lat];
+  for(let i=0;i<N;i++){
+    const j=(i+1)%N,v0=T.cum[i]/8,v1=(T.cum[i]+T.len[i])/8;
+    quad(bRoad,E(i,ROAD_HW),E(i,-ROAD_HW),E(j,-ROAD_HW),E(j,ROAD_HW),0,v0,1,v0,1,v1,0,v1);
+    const curb=Math.abs(T.kap[i])>1/130||Math.abs(T.kap[j])>1/130,sh=0.86+R()*0.14;
+    for(const sg of[1,-1]){
+      const a=E(i,sg*ROAD_HW),b=E(i,sg*SHOULDER),c=E(j,sg*SHOULDER),d=E(j,sg*ROAD_HW);
+      if(curb)quad(bCurb,a,b,c,d,0,v0*2,1,v0*2,1,v1*2,0,v1*2);
+      else quad(bVerge,a,b,c,d,a[0]/6,a[2]/6,b[0]/6,b[2]/6,c[0]/6,c[2]/6,d[0]/6,d[2]/6,[sh,sh,sh]);
+      const e=E(i,sg*WALL),f=E(j,sg*WALL);
+      quad(bVerge,b,e,f,c,b[0]/6,b[2]/6,e[0]/6,e[2]/6,f[0]/6,f[2]/6,c[0]/6,c[2]/6,[sh,sh,sh]);
+      const wc=sg>0?[0.95,0.95,0.95]:[0.8,0.8,0.82];
+      quad(bWall,E(i,sg*WALL,1.0),E(j,sg*WALL,1.0),E(j,sg*WALL,-1.8),E(i,sg*WALL,-1.8),T.cum[i]/4,0,(T.cum[i]+T.len[i])/4,0,(T.cum[i]+T.len[i])/4,1,T.cum[i]/4,1,wc);
+      if(standAt(i,sg)){
+        const u0=T.cum[i]/8,u1=(T.cum[i]+T.len[i])/8,dk=[0.17,0.18,0.22],lit=0.88+R()*0.12;
+        quad(bCrowd,E(i,sg*SB,6.6),E(j,sg*SB,6.6),E(j,sg*SF,1.3),E(i,sg*SF,1.3),u0,0,u1,0,u1,1,u0,1,[lit,lit,lit]);
+        quad(bFlat,E(i,sg*SF,1.3),E(j,sg*SF,1.3),E(j,sg*SF,-1.8),E(i,sg*SF,-1.8),0,0,1,0,1,1,0,1,dk);
+        quad(bFlat,E(i,sg*SB,7.6),E(j,sg*SB,7.6),E(j,sg*SB,-1.8),E(i,sg*SB,-1.8),0,0,1,0,1,1,0,1,[0.12,0.13,0.16]);
+        if(!standAt((i+N-1)%N,sg))quad(bFlat,E(i,sg*SF,1.3),E(i,sg*SB,6.6),E(i,sg*SB,-1.8),E(i,sg*SF,-1.8),0,0,1,0,1,1,0,1,dk);
+        if(!standAt(j,sg))quad(bFlat,E(j,sg*SF,1.3),E(j,sg*SB,6.6),E(j,sg*SB,-1.8),E(j,sg*SF,-1.8),0,0,1,0,1,1,0,1,dk);
+      }
+    }
+  }
+  // 起終點線與龍門
+  {const a=E(0,ROAD_HW,0.02),b=E(0,-ROAD_HW,0.02),tx=T.tx[0]*1.5,tz=T.tz[0]*1.5;
+   quad(bChk,a,b,[b[0]+tx,b[1],b[2]+tz],[a[0]+tx,a[1],a[2]+tz],0,0,6,0,6,0.75,0,0.75);
+   quad(bChk,E(0,7.4,5.6),E(0,-7.4,5.6),E(0,-7.4,4.4),E(0,7.4,4.4),0,0,12.3,0,12.3,1,0,1);
+   for(const sg of[1,-1]){quad(bWall,E(0,sg*7.6,5.6),E(0,sg*7.2,5.6),E(0,sg*7.2,0),E(0,sg*7.6,0),0,0,0.1,0,0.1,1,0,1,[0.35,0.36,0.4]);}}
+  // 煞車牌：長直線後的彎前 150 / 100 / 50 公尺
+  const entries=[];
+  for(let i=0;i<N;i++){if(Math.abs(T.kap[i])>1/150&&Math.abs(T.kap[(i+N-1)%N])<=1/150){let ok=true,acc=0,tight=false;
+    for(let k=1;acc<160;k++){const ii=((i-k)%N+N)%N;acc+=T.len[ii];if(Math.abs(T.kap[ii])>1/150){ok=false;break;}}
+    acc=0;for(let k=0;acc<140;k++){const ii=(i+k)%N;acc+=T.len[ii];if(Math.abs(T.kap[ii])>1/90)tight=true;}
+    if(ok&&tight)entries.push(i);}}
+  for(const ei of entries){[150,100,50].forEach((dist,k)=>{let acc=0,ii=ei;while(acc<dist){ii=((ii-1)%N+N)%N;acc+=T.len[ii];}
+    for(const sg of[1,-1]){const c0=sg*8.4;quad(bBoard,E(ii,c0+0.9,1.9),E(ii,c0-0.9,1.9),E(ii,c0-0.9,0.9),E(ii,c0+0.9,0.9),0,k/4,1,k/4,1,(k+1)/4,0,(k+1)/4);
+      quad(bWall,E(ii,c0+0.06,0.9),E(ii,c0-0.06,0.9),E(ii,c0-0.06,0),E(ii,c0+0.06,0),0,0,0.05,0,0.05,1,0,1,[0.3,0.3,0.33]);}});}
+  // 地形網格
+  let x0=1e9,x1=-1e9,z0=1e9,z1=-1e9;for(let i=0;i<N;i++){x0=Math.min(x0,T.px[i]);x1=Math.max(x1,T.px[i]);z0=Math.min(z0,T.pz[i]);z1=Math.max(z1,T.pz[i]);}
+  x0-=420;x1+=420;z0-=420;z1+=420;const cs=20,gx=Math.ceil((x1-x0)/cs),gz=Math.ceil((z1-z0)/cs),hh=[],cc=[];
+  for(let j=0;j<=gz;j++)for(let i=0;i<=gx;i++){hh.push(terrainH(x0+i*cs,z0+j*cs));cc.push(0.78+R()*0.22);}
+  for(let j=0;j<gz;j++)for(let i=0;i<gx;i++){
+    const k=j*(gx+1)+i,xa=x0+i*cs,za=z0+j*cs,xb=xa+cs,zb=za+cs,c=cc[k];
+    quad(bTer,[xa,hh[k],za],[xb,hh[k+1],za],[xb,hh[k+gx+2],zb],[xa,hh[k+gx+1],zb],xa/6,za/6,xb/6,za/6,xb/6,zb/6,xa/6,zb/6,[c*0.92,c,c*0.9]);}
+  // 樹
+  let placed=0;for(let t=0;t<4000&&placed<320;t++){const x=x0+60+R()*(x1-x0-120),z=z0+60+R()*(z1-z0-120),d=trackDist(x,z)[0];
+    if(d<32||d>260)continue;const y=terrainH(x,z)-0.3,w=2.6+R()*2.2,h=w*2.6,s=0.7+R()*0.3,col=[s,s,s];placed++;
+    quad(bTree,[x-w,y+h,z],[x+w,y+h,z],[x+w,y,z],[x-w,y,z],0,0,1,0,1,1,0,1,col);quad(bTree,[x,y+h,z-w],[x,y+h,z+w],[x,y,z+w],[x,y,z-w],0,0,1,0,1,1,0,1,col);}
+  let tris=0;
+  for(const b of batches){b.n=b.d.length/8;tris+=b.sky?0:b.n/3;b.vbo=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b.vbo);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(b.d),gl.STATIC_DRAW);b.d=null;}
+  return tris;
+}
+let IW=0,IH=0,fbo=null,fboTex=null,fboDepth=null,hudCv=null,hctx=null,hudTex=null,sceneTris=0;
+function setupTargets(){
+  const dpr=Math.min(devicePixelRatio||1,2),cw=Math.max(2,Math.round(cv.clientWidth*dpr)),ch=Math.max(2,Math.round(cv.clientHeight*dpr));
+  if(cv.width!==cw||cv.height!==ch){cv.width=cw;cv.height=ch;}
+  const ih=S.res,iw=Math.max(2,Math.round(ih*cw/ch/2)*2);
+  if(iw===IW&&ih===IH)return;IW=iw;IH=ih;
+  if(fbo){gl.deleteFramebuffer(fbo);gl.deleteTexture(fboTex);gl.deleteRenderbuffer(fboDepth);gl.deleteTexture(hudTex);}
+  fboTex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,fboTex);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,IW,IH,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+  for(const[p,v]of[[gl.TEXTURE_MIN_FILTER,gl.NEAREST],[gl.TEXTURE_MAG_FILTER,gl.NEAREST],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,p,v);
+  fboDepth=gl.createRenderbuffer();gl.bindRenderbuffer(gl.RENDERBUFFER,fboDepth);gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_STENCIL,IW,IH);
+  fbo=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,fboTex,0);gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_STENCIL_ATTACHMENT,gl.RENDERBUFFER,fboDepth);
+  if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE){ // 退回 16 位元深度
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_STENCIL_ATTACHMENT,gl.RENDERBUFFER,null);
+    gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT16,IW,IH);gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,fboDepth);}
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  hudCv=document.createElement('canvas');hudCv.width=IW;hudCv.height=IH;hctx=hudCv.getContext('2d');
+  hudTex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,hudTex);
+  for(const[p,v]of[[gl.TEXTURE_MIN_FILTER,gl.NEAREST],[gl.TEXTURE_MAG_FILTER,gl.NEAREST],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,p,v);
+}
+function initGL(){
+  P1=prog(VS,FS,['aPos','aUV','aCol']);P2=prog(VS2,FS2,['aP']);
+  for(const n of['uMVP','uOff','uSnap','uFog','uTex','uFogCol','uFogOn'])U1[n]=gl.getUniformLocation(P1,n);
+  for(const n of['uTex','uRes','uDither','uFlip'])U2[n]=gl.getUniformLocation(P2,n);
+  quadBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,quadBuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,-1,1,1,-1,1]),gl.STATIC_DRAW);
+  const e=gl.getExtension('WEBGL_debug_renderer_info');glInfo=e?gl.getParameter(e.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER);
+  sceneTris=buildWorld();setupTargets();
+}
+const DBG={h:0,pitch:0};
+const mvp=new Float32Array(16),view=new Float32Array(16),proj=new Float32Array(16);
+function camera(){
+  const aspect=IW/IH,fovy=aspect>1.2?2*Math.atan(Math.tan(40*Math.PI/180)/aspect):58*Math.PI/180;
+  const f=1/Math.tan(fovy/2),nr=0.4,fr=2600;proj.fill(0);proj[0]=f/aspect;proj[5]=f;proj[10]=(fr+nr)/(nr-fr);proj[9]=-0.2;proj[11]=-1;proj[14]=2*fr*nr/(nr-fr);
+  const th=DBG.pitch+car.pitch+clamp(car.axf,-11,6)*0.0045,ph=-clamp(car.ayf,-12,12)*0.004;
+  const cp=Math.cos(car.psi),sp=Math.sin(car.psi),ct=Math.cos(th),st=Math.sin(th);
+  const fx=cp*ct,fy=st,fz=-sp*ct;let rx=sp,ry=0,rz=cp;
+  let ux=ry*fz-rz*fy,uy=rz*fx-rx*fz,uz=rx*fy-ry*fx;
+  const cr2=Math.cos(ph),sr=Math.sin(ph),r2x=rx*cr2+ux*sr,r2y=ry*cr2+uy*sr,r2z=rz*cr2+uz*sr;
+  ux=-rx*sr+ux*cr2;uy=-ry*sr+uy*cr2;uz=-rz*sr+uz*cr2;rx=r2x;ry=r2y;rz=r2z;
+  const shake=car.surf?(Math.sin(car.s*(car.surf===1?9:3.1))*0.012*Math.min(car.vx,20)/20):0;
+  const ex=car.x+cp*0.15,ey=car.y+1.12+shake+DBG.h,ez=car.z-sp*0.15;
+  view[0]=rx;view[1]=ux;view[2]=-fx;view[3]=0;view[4]=ry;view[5]=uy;view[6]=-fy;view[7]=0;view[8]=rz;view[9]=uz;view[10]=-fz;view[11]=0;
+  view[12]=-(rx*ex+ry*ey+rz*ez);view[13]=-(ux*ex+uy*ey+uz*ez);view[14]=fx*ex+fy*ey+fz*ez;view[15]=1;
+  for(let c=0;c<4;c++)for(let r=0;r<4;r++){let s=0;for(let k=0;k<4;k++)s+=proj[k*4+r]*view[c*4+k];mvp[c*4+r]=s;}
+  return[ex,ey,ez];
+}
+function drawCockpit(){
+  const c=hctx,W=IW,R=Math.round;c.clearRect(0,0,W,IH);
+  // 直向時座艙只佔畫面下方一塊，不畫車頂與 A 柱
+  const wide=W>=IH*1.2,H=wide?IH:Math.min(IH,R(W*0.6)),u=H/180;
+  const sh=car.surf===2?R(Math.sin(performance.now()*0.05)*u):0;c.save();c.translate(0,sh+IH-H);
+  c.fillStyle='#0a0b0f';
+  if(wide){c.fillRect(0,-4,W,R(6*u)+4);
+  c.beginPath();c.moveTo(0,0);c.lineTo(W*0.085,0);c.lineTo(W*0.02,H*0.74);c.lineTo(0,H*0.74);c.fill();
+  c.beginPath();c.moveTo(W,0);c.lineTo(W*0.955,0);c.lineTo(W,H*0.52);c.fill();}
+  const dy=H*0.725;
+  c.fillStyle='#15171d';c.beginPath();c.moveTo(0,dy+5*u);c.quadraticCurveTo(W*0.5,dy-7*u,W,dy+1*u);c.lineTo(W,H+8);c.lineTo(0,H+8);c.fill();
+  c.strokeStyle='#2b2f39';c.lineWidth=Math.max(1,R(u));c.beginPath();c.moveTo(0,dy+5*u);c.quadraticCurveTo(W*0.5,dy-7*u,W,dy+1*u);c.stroke();
+  // 儀表罩
+  const cx=R(W*0.5),bw=R(74*u),bh=R(27*u),bx=cx-bw/2,by=R(dy-22*u);
+  c.fillStyle='#1b1e26';c.fillRect(bx,by,bw,bh+R(10*u));c.fillStyle='#07080b';c.fillRect(bx+R(2*u),by+R(2*u),bw-R(4*u),bh-R(3*u));
+  const sp=Math.max(0,Math.round(Math.abs(car.vx)*3.6)),ds=Math.max(1,R(2*u)),txt=String(sp);
+  pxText(c,txt,cx-R(txt.length*4*ds/2)+R(ds/2),by+R(7*u),ds,car.rev?'#ff5a4d':'#f4f4ee');
+  const hy=car.P.ecvt;
+  pxText(c,car.rev?'R':(car.mode==='D'&&hy?'D':String(car.gear)),bx+R(19*u),by+R(8*u),Math.max(1,R(1.5*u)),'#ffb000');
+  // 左：轉速條  右：電池
+  const segs=10,lit=Math.round(clamp((car.rpm-900)/(car.P.redline-900),0,1)*segs),rb=Math.round((hy?car.soc:car.boost)*segs);
+  for(let i=0;i<segs;i++){c.fillStyle=i<lit?(i>7?'#ff5a4d':'#ffb000'):'#252933';c.fillRect(bx+R(4*u),by+bh-R(5*u)-R(i*2*u),R(12*u),Math.max(1,R(1.4*u)));}
+  for(let i=0;i<segs;i++){c.fillStyle=i<rb?(hy?'#5fd38a':'#58c4d8'):'#252933';c.fillRect(bx+bw-R(16*u),by+bh-R(5*u)-R(i*2*u),R(12*u),Math.max(1,R(1.4*u)));}
+  // 方向盤
+  const wy=H*1.13,wr=H*0.385;c.save();c.translate(cx,wy);c.rotate(-inp.steer*1.7);
+  c.strokeStyle='#07080b';c.lineWidth=R(12*u);c.beginPath();c.arc(0,0,wr,0,Math.PI*2);c.stroke();
+  c.strokeStyle='#2a2d36';c.lineWidth=R(8*u);c.beginPath();c.arc(0,0,wr,0,Math.PI*2);c.stroke();
+  c.fillStyle='#1d2028';c.fillRect(-wr,-R(5*u),wr*2,R(11*u));c.fillRect(-R(6*u),0,R(12*u),wr);
+  c.fillStyle='#ffb000';c.fillRect(-R(1.5*u),-wr-R(4*u),R(3*u),R(7*u));
+  c.restore();c.restore();
+}
+function render(){
+  if(!gl)return;setupTargets();
+  const eye=camera();
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);gl.viewport(0,0,IW,IH);
+  gl.depthMask(true);gl.clearColor(FOG[0],FOG[1],FOG[2],1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.useProgram(P1);gl.uniformMatrix4fv(U1.uMVP,false,mvp);gl.uniform2f(U1.uSnap,IW/2,IH/2);gl.uniform2f(U1.uFog,180,760);
+  gl.uniform3f(U1.uFogCol,FOG[0],FOG[1],FOG[2]);gl.uniform1i(U1.uTex,0);gl.activeTexture(gl.TEXTURE0);
+  gl.enableVertexAttribArray(0);gl.enableVertexAttribArray(1);gl.enableVertexAttribArray(2);
+  const a1=1,a2=2;
+  gl.disable(gl.BLEND);gl.disable(gl.CULL_FACE);
+  const reps=S.load,flip=((performance.now()/380)|0)&1;
+  for(let rep=0;rep<reps;rep++)for(const b of batches){
+    if(b.sky&&rep)continue;
+    if(b.sky){gl.disable(gl.DEPTH_TEST);gl.depthMask(false);gl.uniform3f(U1.uOff,eye[0],eye[1],eye[2]);}
+    else{gl.enable(gl.DEPTH_TEST);gl.depthMask(true);gl.uniform3f(U1.uOff,0,0,0);}
+    if(b.decal){gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(-2,-6);}else gl.disable(gl.POLYGON_OFFSET_FILL);
+    gl.uniform1f(U1.uFogOn,b.fog?1:0);gl.bindTexture(gl.TEXTURE_2D,b.alt&&flip?b.alt:b.tex);gl.bindBuffer(gl.ARRAY_BUFFER,b.vbo);
+    gl.vertexAttribPointer(0,3,gl.FLOAT,false,32,0);gl.vertexAttribPointer(a1,2,gl.FLOAT,false,32,12);gl.vertexAttribPointer(a2,3,gl.FLOAT,false,32,20);
+    gl.drawArrays(gl.TRIANGLES,0,b.n);
+  }
+  gl.disable(gl.POLYGON_OFFSET_FILL);
+  // 座艙（低解析 2D 畫布疊上去）
+  drawCockpit();
+  gl.useProgram(P2);gl.disable(gl.DEPTH_TEST);gl.depthMask(false);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+  gl.disableVertexAttribArray(1);gl.disableVertexAttribArray(2);
+  gl.bindBuffer(gl.ARRAY_BUFFER,quadBuf);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+  gl.bindTexture(gl.TEXTURE_2D,hudTex);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,hudCv);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
+  gl.uniform1i(U2.uTex,0);gl.uniform1f(U2.uDither,0);gl.uniform1f(U2.uFlip,-1);gl.uniform2f(U2.uRes,IW,IH);gl.drawArrays(gl.TRIANGLES,0,6);
+  // 放大到螢幕（最近點取樣 + 15 位元色抖動）
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,cv.width,cv.height);gl.disable(gl.BLEND);
+  gl.bindTexture(gl.TEXTURE_2D,fboTex);gl.uniform1f(U2.uDither,1);gl.uniform1f(U2.uFlip,1);gl.drawArrays(gl.TRIANGLES,0,6);
+}
+
+/* ---------------- 聲音 ---------------- */
+let AC=null,au=null;
+function makeWave(snd){const NH=48,re=new Float32Array(NH),im=new Float32Array(NH);for(let n=1;n<NH;n++)im[n]=snd.harm(n);return AC.createPeriodicWave(re,im);}
+// 十字曲軸 V8 的排氣脈衝：兩排汽缸的點火間隔不等（左右左左右左右右），每一下都有自己的強弱
+function pulseLoop(o){
+  const sr=AC.sampleRate,slot=120/(o.rpm*8),n=Math.round(slot*8*o.cycles*sr),buf=AC.createBuffer(1,n,sr),d=buf.getChannelData(0),R=rng(o.seed),bank=[0,1,0,0,1,0,1,1];
+  const len=Math.round(o.tau*6*sr),TP=2*Math.PI;
+  for(let c=0;c<o.cycles;c++)for(let k=0;k<8;k++){
+    const b=bank[k],i0=Math.round(((c*8+k)*slot+(R()-0.5)*slot*o.jit)*sr),f=(b?o.resR:o.resL)*(1+(R()-0.5)*0.06),ph=R()*0.6;
+    let A=(b?0.8:1)*(1+(R()-0.5)*2*o.irr);if(R()<o.weak)A*=0.3;
+    for(let i=0;i<len;i++){const t=i/sr,e=Math.exp(-t/o.tau)*Math.min(1,t/0.0012);
+      const v=A*e*(Math.sin(TP*f*t+ph)+0.45*Math.sin(TP*f*2.37*t)+o.bright*0.3*Math.sin(TP*f*5.1*t)*Math.exp(-t/(o.tau*0.3)))+A*o.noise*(R()*2-1)*Math.exp(-t/(o.tau*0.25));
+      d[((i0+i)%n+n)%n]+=v;}
+  }
+  let pk=0;for(let i=0;i<n;i++)pk=Math.max(pk,Math.abs(d[i]));for(let i=0;i<n;i++)d[i]*=0.85/pk;
+  return buf;
+}
+// 收油時排氣管裡不規則的悶爆聲
+function burbleLoop(){
+  const sr=AC.sampleRate,n=Math.round(2.6*sr),buf=AC.createBuffer(1,n,sr),d=buf.getChannelData(0),R=rng(21),TP=2*Math.PI;
+  for(let t0=0;t0<2.6;t0+=0.015+R()*0.07){
+    const big=R()<0.12,f=60+R()*110,tau=0.012+R()*0.03,A=big?1.3:0.25+R()*0.7,i0=Math.round(t0*sr),len=Math.round(tau*6*sr);
+    for(let i=0;i<len;i++){const t=i/sr;d[(i0+i)%n]+=A*Math.exp(-t/tau)*Math.min(1,t/0.001)*(Math.sin(TP*f*t)+(big?0.6:0.15)*(R()*2-1)*Math.exp(-t/(tau*0.3)));}
+  }
+  let pk=0;for(let i=0;i<n;i++)pk=Math.max(pk,Math.abs(d[i]));for(let i=0;i<n;i++)d[i]*=0.85/pk;
+  return buf;
+}
+function buildLoops(snd){
+  const out=AC.createGain();out.gain.value=0;const lp=AC.createBiquadFilter();lp.type='lowpass';lp.frequency.value=900;lp.Q.value=0.6;lp.connect(out);out.connect(au.master);
+  const ls=snd.pulse.map(o=>{const src=AC.createBufferSource();src.buffer=pulseLoop(o);src.loop=true;const g=AC.createGain();g.gain.value=0;src.connect(g);g.connect(lp);src.start();return{src,g,base:o.rpm};});
+  const bs=AC.createBufferSource();bs.buffer=burbleLoop();bs.loop=true;const bl=AC.createBiquadFilter();bl.type='lowpass';bl.frequency.value=1400;const bg=AC.createGain();bg.gain.value=0;
+  bs.connect(bl);bl.connect(bg);bg.connect(au.master);bs.start();
+  return{out,lp,ls,bs,bg};
+}
+function initAudio(){
+  if(AC||!S.sound)return;
+  try{
+    AC=new(window.AudioContext||window.webkitAudioContext)();
+    const comp=AC.createDynamicsCompressor();comp.threshold.value=-14;comp.ratio.value=6;comp.attack.value=0.005;comp.release.value=0.12;
+    const master=AC.createGain();master.gain.value=0.7;master.connect(comp);comp.connect(AC.destination);
+    // 引擎聲：基頻取半階（轉速/120 Hz），各階次的強弱由每台車的 snd.harm 決定
+    const o1=AC.createOscillator(),o2=AC.createOscillator();o2.detune.value=9;
+    const mix=AC.createGain();mix.gain.value=0.5;o1.connect(mix);o2.connect(mix);
+    const body=AC.createBiquadFilter();body.type='lowpass';body.Q.value=0.8;const bodyG=AC.createGain();
+    const top=AC.createBiquadFilter();top.type='bandpass';top.Q.value=0.9;const topG=AC.createGain();
+    const eng=AC.createGain();eng.gain.value=0;
+    mix.connect(body);body.connect(bodyG);bodyG.connect(eng);mix.connect(top);top.connect(topG);topG.connect(eng);eng.connect(master);o1.start();o2.start();
+    // 高頻聲：油電車是馬達與變頻器，渦輪車是渦輪哨音
+    const whine=AC.createOscillator();whine.type='sine';const whG=AC.createGain();whG.gain.value=0;whine.connect(whG);whG.connect(master);whine.start();
+    const nb=AC.createBuffer(1,AC.sampleRate*2,AC.sampleRate),nd=nb.getChannelData(0);for(let i=0;i<nd.length;i++)nd[i]=Math.random()*2-1;
+    const mk=(type,f,q)=>{const src=AC.createBufferSource();src.buffer=nb;src.loop=true;const bq=AC.createBiquadFilter();bq.type=type;bq.frequency.value=f;bq.Q.value=q;const g=AC.createGain();g.gain.value=0;src.connect(bq);bq.connect(g);g.connect(master);src.start();return g;};
+    au={master,o1,o2,eng,body,bodyG,top,topG,whine,whG,wind:mk('lowpass',480,0.5),roar:mk('bandpass',170,0.7),intake:mk('highpass',1800,0.5),
+      squeal:mk('bandpass',1700,7),rumble:mk('lowpass',110,1),pop:mk('bandpass',520,1.1),bov:mk('highpass',2600,0.6),carId:'',prevLoad:0,prevBoost:0,liftT:9,lastT:0,loops:{}};
+  }catch(e){AC=null;au=null;}
+}
+function updateAudio(){
+  if(!au)return;
+  const P=car.P,snd=P.snd,t=AC.currentTime,fdt=Math.min(0.1,t-au.lastT);au.lastT=t;
+  if(au.carId!==S.carId){const w=makeWave(snd);au.o1.setPeriodicWave(w);au.o2.setPeriodicWave(w);au.carId=S.carId;}
+  const on=S.sound&&!race.paused?1:0,v=Math.abs(car.vx),rpm=car.rpm,load=clamp(inp.gas,0,1),rr=clamp(rpm/P.redline,0,1.1),st=(p,val,tc)=>p.setTargetAtTime(val,t,tc);
+  // 油電：D 檔低速收油時引擎熄火，只剩馬達聲
+  const engOn=(P.ecvt&&car.mode==='D'&&load<0.03&&v<12&&!car.rev)?0:1;
+  st(au.o1.frequency,rpm/120,0.025);st(au.o2.frequency,rpm/120,0.025);
+  st(au.body.frequency,snd.body[0]+rpm*snd.body[1],0.05);st(au.top.frequency,snd.top[0]+rpm*snd.top[1],0.05);
+  st(au.bodyG.gain,0.55+0.45*load,0.05);st(au.topG.gain,(0.15+0.85*load)*rr*0.9,0.05);
+  const dip=car.shiftT>0?0.4:1,dtc=car.shiftT>0?0.015:0.06;
+  const LV=snd.pulse?(au.loops[S.carId]||(au.loops[S.carId]=buildLoops(snd))):null;
+  for(const k in au.loops)if(k!==S.carId){st(au.loops[k].out.gain,0,0.05);st(au.loops[k].bg.gain,0,0.05);}
+  if(LV){ // 脈衝循環：依轉速在三段之間交叉淡入，播放速度跟著轉速
+    const wl=clamp((2100-rpm)/900,0,1),wh=clamp((rpm-3900)/900,0,1),ws=[wl,Math.max(0,1-wl-wh),wh];
+    LV.ls.forEach((l,i)=>{st(l.src.playbackRate,clamp(rpm/l.base,0.4,2.6),0.03);st(l.g.gain,Math.sqrt(ws[i]),0.05);});
+    st(LV.lp.frequency,420+2600*load+rpm*0.28,0.06);
+    st(LV.out.gain,on*snd.level*(0.20+0.62*Math.pow(load,0.7)+0.10*rr)*dip,dtc);
+    st(LV.bg.gain,on*clamp(1-load*12,0,1)*clamp((rpm-1400)/2600,0,1)*0.55,0.12);st(LV.bs.playbackRate,0.7+rr*0.7,0.1);
+    st(au.eng.gain,0,0.05);
+  }else st(au.eng.gain,on*engOn*snd.level*(0.12+0.5*Math.pow(load,0.7)+0.1*rr)*dip,dtc);
+  if(snd.whine){st(au.whine.frequency,250+v*40,0.05);st(au.whG.gain,on*0.012*clamp(v/6,0,1)*(0.6+0.4*load),0.08);}
+  else if(snd.turbo){st(au.whine.frequency,3600+car.boost*rr*4200,0.08);st(au.whG.gain,on*0.016*car.boost*car.boost*rr,0.08);}
+  else st(au.whG.gain,0,0.05);
+  st(au.wind.gain,on*Math.min(0.45,(v/55)**2*0.45),0.1);st(au.roar.gain,on*Math.min(0.25,v/55*0.25),0.1);
+  st(au.intake.gain,on*load*rr*0.06,0.05);
+  st(au.squeal.gain,on*clamp((car.util-0.93)*2.2,0,0.22)*(v>6&&car.surf!==2?1:0),0.05);
+  st(au.rumble.gain,on*(car.surf?Math.min(v/25,1)*0.7:0),0.05);
+  // 收油瞬間：洩壓閥的噴氣聲；之後一小段時間排氣管回火的爆裂聲
+  if(au.prevLoad>0.5&&load<0.2){au.liftT=0;
+    if(snd.turbo&&on&&au.prevBoost>0.6){au.bov.gain.cancelScheduledValues(t);au.bov.gain.setValueAtTime(0.16,t);au.bov.gain.exponentialRampToValueAtTime(0.001,t+0.22);}}
+  au.liftT+=fdt;
+  if(snd.pops&&on&&load<0.05&&rpm>3200&&au.liftT<1.3&&Math.random()<fdt*7){
+    au.pop.gain.cancelScheduledValues(t);au.pop.gain.setValueAtTime(0.25+Math.random()*0.35,t);au.pop.gain.exponentialRampToValueAtTime(0.001,t+0.05+Math.random()*0.05);}
+  au.prevLoad+=(load-au.prevLoad)*Math.min(1,fdt*12);au.prevBoost=car.boost;
+}
+
+/* ---------------- 介面 ---------------- */
+const fmt=t=>{const m=Math.floor(t/60),s=t-m*60;return m+':'+(s<10?'0':'')+s.toFixed(3);};
+let noteT=0;function note(msg,ms){$('note').textContent=msg;clearTimeout(noteT);if(ms)noteT=setTimeout(()=>{$('note').textContent='';},ms);}
+const OPTS=[
+ {k:'track',label:'賽道',o:[['lihpao','麗寶 G2'],['test','測試賽道']]},
+ {k:'carId',label:'車輛',o:[['is300h','IS300h'],['c63s','C63 S Coupe']]},
+ {k:'ctrl',label:'操作方式',o:[['buttons','左右按鍵'],['wheel','滑動方向盤'],['tilt','傾斜手機']]},
+ {k:'auto',label:'自動油門（只需要按煞車）',o:[[true,'開'],[false,'關']]},
+ {k:'assist',label:'循跡與 ABS 輔助',o:[[true,'開'],[false,'關']]},
+ {k:'gear',label:'變速模式（D 無段只有 IS300h 有）',o:[['D','D 無段'],['A6','自動換檔'],['M6','手動撥片']]},
+ {k:'res',label:'畫面解析度',o:[[240,'240p'],[360,'360p'],[480,'480p']]},
+ {k:'load',label:'壓力測試（重複繪製場景）',o:[[1,'×1'],[8,'×8'],[32,'×32']]},
+ {k:'sound',label:'聲音',o:[[true,'開'],[false,'關']]},
+ {k:'btn',label:'按鍵大小',o:[[0.6,'小'],[0.75,'中'],[1,'大']]},
+ {k:'tiltInv',label:'傾斜方向',o:[[false,'正常'],[true,'反轉']]}];
+function buildMenu(){
+  const host=$('opts');
+  OPTS.forEach(op=>{
+    const d=document.createElement('div');d.className='opt';const s=document.createElement('span');s.textContent=op.label;d.appendChild(s);
+    const seg=document.createElement('div');seg.className='seg';seg.setAttribute('role','group');seg.setAttribute('aria-label',op.label);
+    op.o.forEach(([val,txt])=>{const b=document.createElement('button');b.type='button';b.textContent=txt;b.id='o-'+op.k+'-'+val;
+      b.setAttribute('aria-pressed',String(S[op.k]===val));
+      b.addEventListener('click',()=>{S[op.k]=val;saveS();for(const x of seg.children)x.setAttribute('aria-pressed','false');b.setAttribute('aria-pressed','true');
+        if(op.k==='ctrl'&&val==='tilt'){tilt.seen=false;motionOn=false;enableMotion();}
+        if(op.k==='carId')setCar(val);
+        if(op.k==='track')setTrack(val);
+        layoutZones();frame.reset();});
+      seg.appendChild(b);});
+    d.appendChild(seg);host.appendChild(d);});
+}
+const ZR={splitL:0.2,splitG:0.79,Pd:null,Pu:null};
+function layoutZones(){
+  const k=S.btn,bw=0.175*k,gap=0.03*k,top=0.95-0.41*k;
+  ZR.L=[0.02,top,0.02+bw,0.95];ZR.R=[0.02+bw+gap,top,0.02+2*bw+gap,0.95];ZR.W=[0.04,0.88-0.14*k,0.04+0.4*k,0.88];
+  ZR.G=[0.98-bw,0.95-0.55*k,0.98,0.95];ZR.B=[0.98-2*bw-gap,top,0.98-bw-gap,0.95];ZR.Ba=[0.98-2*bw-gap,top,0.98,0.95];
+  ZR.splitL=0.02+bw+gap/2;ZR.splitG=0.98-bw-gap/2;
+  const gt=S.auto?top:0.95-0.55*k,ph=0.15*k,pw=0.13*k;ZR.Pd=[0.02,top-ph-0.025,0.02+pw,top-0.025];ZR.Pu=[0.98-pw,gt-ph-0.025,0.98,gt-0.025];
+  const set=(id,r,show)=>{const e=$('z'+id);e.style.display=show?'flex':'none';e.style.left=r[0]*100+'%';e.style.top=r[1]*100+'%';e.style.width=(r[2]-r[0])*100+'%';e.style.height=(r[3]-r[1])*100+'%';};
+  set('L',ZR.L,S.ctrl==='buttons');set('R',ZR.R,S.ctrl==='buttons');set('W',ZR.W,S.ctrl==='wheel');
+  set('B',S.auto?ZR.Ba:ZR.B,true);set('G',ZR.G,!S.auto);set('Pd',ZR.Pd,S.gear==='M6');set('Pu',ZR.Pu,S.gear==='M6');
+}
+function openMenu(){race.paused=true;$('menu').hidden=false;$('go').textContent=race.started?'繼續':'開始';$('diag').textContent=diagText();ptr.clear();}
+function closeMenu(){
+  $('menu').hidden=true;initAudio();if(AC&&AC.state==='suspended')AC.resume().catch(()=>{});
+  if(S.ctrl==='tilt')enableMotion();
+  if(!race.started){race.started=true;gridStart();inp.steer=inp.gas=inp.brake=0;race.last=race.best=0;race.laps=0;}
+  race.paused=false;frame.reset();
+  if(innerHeight>innerWidth)note('把手機轉成橫向比較好開。',4000);
+}
+$('go').addEventListener('click',closeMenu);
+$('bMenu').addEventListener('click',openMenu);
+$('bReset').addEventListener('click',()=>{recover(car);inp.steer=0;});
+$('copy').addEventListener('click',()=>{const t=diagText();$('diag').textContent=t;
+  const done=ok=>{$('copy').textContent=ok?'已複製':'複製失敗，請長按上方文字選取';setTimeout(()=>{$('copy').textContent='複製診斷資料';},2500);};
+  try{navigator.clipboard.writeText(t).then(()=>done(true),()=>done(false));}catch(e){done(false);}});
+addEventListener('resize',()=>{layoutZones();drawMini();});
+
+/* ---------------- 幀率統計 ---------------- */
+const frame={buf:new Float32Array(900),n:0,i:0,sum:0,max:0,slow:0,total:0,cpu:0,
+  reset(){this.n=this.i=0;this.sum=0;this.max=0;this.slow=0;this.total=0;},
+  add(ms){this.buf[this.i]=ms;this.i=(this.i+1)%900;if(this.n<900)this.n++;this.sum+=ms;this.total++;if(ms>this.max)this.max=ms;if(ms>25)this.slow++;},
+  stats(){if(!this.n)return null;const a=Array.from(this.buf.subarray(0,this.n)).sort((x,y)=>x-y);let s=0;for(const v of a)s+=v;
+    return{avg:1000/(s/this.n),low:1000/a[Math.min(this.n-1,Math.floor(this.n*0.99))],med:a[this.n>>1]};}};
+function diagText(){
+  const st=frame.stats(),o=screen.orientation?screen.orientation.type:'?';
+  return['像素賽車 P0 診斷',
+   '幀率 平均 '+(st?st.avg.toFixed(1):'—')+' fps，最差 1% '+(st?st.low.toFixed(1):'—')+' fps，中位幀時間 '+(st?st.med.toFixed(1):'—')+' ms',
+   '最長一幀 '+frame.max.toFixed(0)+' ms，超過 25 ms 的幀 '+frame.slow+' / '+frame.total+'，每幀運算 '+frame.cpu.toFixed(1)+' ms',
+   '內部解析度 '+IW+'×'+IH+'，畫布 '+cv.width+'×'+cv.height+'，DPR '+(devicePixelRatio||1)+'，場景三角形 '+Math.round(sceneTris)+' ×'+S.load,
+   '賽道 '+T.name+'（'+Math.round(T.L)+' m），車輛 '+car.P.name+'，變速 '+S.gear+'，操作 '+S.ctrl+'，自動油門 '+(S.auto?'開':'關')+'，輔助 '+(S.assist?'開':'關')+'，傾斜感應 '+(tilt.seen?'有':'無'),
+   '圈數 '+race.laps+'，最佳 '+(race.best?fmt(race.best):'—')+'，該圈極速 '+race.topV.toFixed(0)+' km/h',
+   '螢幕 '+screen.width+'×'+screen.height+' '+o+'，視窗 '+innerWidth+'×'+innerHeight,
+   'GPU '+glInfo,'UA '+navigator.userAgent].join('\n');
+}
+
+/* ---------------- 主迴圈 ---------------- */
+// 小地圖：賽道外形畫一次，車的位置用一個點
+const mini={x0:0,z0:0,sc:1,ox:0,oy:0,w:1,h:1};
+function drawMini(){
+  const cvs=$('mini'),r=cvs.getBoundingClientRect(),w=r.width||170,h=r.height||94,d=2;cvs.width=w*d;cvs.height=h*d;
+  let x0=1e9,x1=-1e9,z0=1e9,z1=-1e9;for(let i=0;i<T.N;i++){x0=Math.min(x0,T.px[i]);x1=Math.max(x1,T.px[i]);z0=Math.min(z0,T.pz[i]);z1=Math.max(z1,T.pz[i]);}
+  const pad=9,sc=Math.min((w-pad*2)/(x1-x0),(h-pad*2)/(z1-z0));
+  Object.assign(mini,{x0,z0,sc,ox:(w-(x1-x0)*sc)/2,oy:(h-(z1-z0)*sc)/2,w,h});
+  const c=cvs.getContext('2d');c.setTransform(d,0,0,d,0,0);c.clearRect(0,0,w,h);c.lineJoin=c.lineCap='round';
+  const path=()=>{c.beginPath();for(let i=0;i<=T.N;i++){const k=i%T.N,X=mini.ox+(T.px[k]-x0)*sc,Y=mini.oy+(T.pz[k]-z0)*sc;i?c.lineTo(X,Y):c.moveTo(X,Y);}};
+  path();c.strokeStyle='#0b0d13';c.lineWidth=5.5;c.stroke();path();c.strokeStyle='#e9edf2';c.lineWidth=2.4;c.stroke();
+  // 起終點與兩個分段點
+  [[0,'#ffb000',5],[T.L/3,'#9aa4b5',3.5],[2*T.L/3,'#9aa4b5',3.5]].forEach(([sv,col,len])=>{let i=0;while(i<T.N-1&&T.cum[i+1]<=sv)i++;
+    const X=mini.ox+(T.px[i]-x0)*sc,Y=mini.oy+(T.pz[i]-z0)*sc;c.strokeStyle=col;c.lineWidth=2;c.beginPath();c.moveTo(X-T.nx[i]*len,Y-T.nz[i]*len);c.lineTo(X+T.nx[i]*len,Y+T.nz[i]*len);c.stroke();});
+}
+const hv={};function setTxt(id,v){if(hv[id]!==v){hv[id]=v;$(id).textContent=v;}}
+function setCls(id,v){if(hv['c'+id]!==v){hv['c'+id]=v;$(id).className=v;}}
+function hudFast(){
+  setTxt('tCur',race.timing?fmt(race.lapT):'0:00.000');
+  setTxt('hSpd',String(Math.max(0,Math.round(Math.abs(car.vx)*3.6))));
+  setTxt('hGear',car.rev?'R':(car.mode==='D'&&car.P.ecvt?'D':String(car.gear)));
+  const lit=Math.round(clamp((car.rpm-600)/(car.P.redline-600),0,1)*16);
+  if(hv.lit!==lit){hv.lit=lit;const b=$('rpmBar').children;for(let i=0;i<16;i++)b[i].className=i<lit?(i>12?'on hi':'on'):'';}
+  const d=$('dot').style;d.left=(mini.ox+(car.x-mini.x0)*mini.sc)/mini.w*100+'%';d.top=(mini.oy+(car.z-mini.z0)*mini.sc)/mini.h*100+'%';
+  // 與個人最佳圈在同一位置的時間差
+  let dl='',dc='';
+  if(race.timing&&race.bestTr){const f=car.s/10,i=f|0,t0=race.bestTr[i],t1=race.bestTr[i+1]>0?race.bestTr[i+1]:t0;
+    if(t0>0||i===0){const dv=race.lapT-(t0+(t1-t0)*(f-i));dl=(dv>=0?'+':'−')+Math.abs(dv).toFixed(2);dc=dv<=0?'g':'y';}}
+  setTxt('hDelta',dl);setCls('hDelta',dc);
+}
+function hudSlow(){
+  setTxt('tLast',race.last?fmt(race.last):'—');setTxt('tBest',race.best?fmt(race.best):'—');
+  setTxt('hTrk',T.name);{const rr=T.real&&T.real[S.carId];setTxt('hRef',rr?fmt(rr):'—');}
+  setTxt('hCar',car.P.name);setTxt('hLap','第 '+(race.laps+1)+' 圈');
+  for(let i=0;i<3;i++)setCls('s'+(i+1),race.secCls[i]||(race.timing&&race.sec===i?'c':''));
+  setTxt('hRpm',String(Math.round(car.rpm/10)*10));
+  setTxt('hMode',car.mode==='D'&&car.P.ecvt?'D 檔':(car.mode==='M6'?'手動':'自動'));
+  setTxt('hAux',car.P.ecvt?'電量 '+Math.round(car.soc*100)+'%':'增壓 '+Math.round(car.boost*100)+'%');
+}
+let lastT=0,uiT=0;
+function loop(now){
+  requestAnimationFrame(loop);
+  const dms=lastT?now-lastT:16.7;lastT=now;const t0=performance.now();
+  const dt=Math.min(dms,100)/1000;
+  if(!race.paused){frame.add(dms);readRaw();tick(dt,playerInput);
+    if(car.stuck>2.5&&inp.gas>0.5&&!$('note').textContent)note('卡住了？按住煞車可以倒車，或按「回賽道」。',3500);}
+  else if(!race.started){tick(dt,demoInput);}
+  render();updateAudio();
+  frame.cpu+=(performance.now()-t0-frame.cpu)*0.05;
+  uiT+=dms;
+  hudFast();
+  if(uiT>120){uiT=0;hudSlow();
+    const st=frame.stats(),el=$('fps');
+    if(st&&!race.paused){el.textContent=st.avg.toFixed(0)+' fps · 最差 '+st.low.toFixed(0);el.className=st.low>=55?'good':(st.low<45?'bad':'');}
+    $('zL').classList.toggle('on',!!raw.l);$('zR').classList.toggle('on',!!raw.r);$('zB').classList.toggle('on',!!raw.b);$('zG').classList.toggle('on',!!raw.g);
+  }
+  if(S.ctrl==='wheel')$('knob').style.left=(50+(raw.w===null?-inp.steer:raw.w)*39)+'%';
+}
+buildMenu();layoutZones();{const rb=$('rpmBar');for(let i=0;i<16;i++)rb.appendChild(document.createElement('i'));}drawMini();hudSlow();
+let glOK=false;
+if(gl){try{initGL();glOK=true;}catch(e){$('diag').textContent='畫面初始化失敗：'+e.message;}}
+window.G={DBG,batches,get T(){return T;},TRACKS,setTrack,CARS,setCar,S,hudFast,hudSlow,get au(){return au;},get AC(){return AC;},car,race,inp,step,newCar,placeCar,botInput,recover,locate,steerLimit,tick,render,gridStart,closeMenu,openMenu,frame,diagText,get tris(){return sceneTris;},get glOK(){return glOK;}};
+if(!TEST)requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
