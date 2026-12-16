@@ -1,0 +1,81 @@
+{
+ "id": "is300h",
+ "model": "2014 Lexus IS300h F Sport",
+ "notes": "Hybrid, E-CVT. Pe = engine power (W), Pm = battery boost (W). The six \"gears\" are the simulated paddle-shift steps. Targets: 0-100 km/h 8.3-8.5 s, Lihpao lap 2:09.076, 145 km/h at end of main straight.",
+ "legend": "m kg (with driver); L wheelbase m; a/b CG to front/rear axle m; h CG height m; Iz yaw inertia; CdA m^2; Crr rolling resistance; eff driveline efficiency; Fmax max drive force N; vlim top speed m/s; mu lateral grip; Bf/Br,C Pacejka-style stiffness/shape front/rear; gf/gr grip scale front/rear; ls tyre load sensitivity; kx/kxd longitudinal grip factor for braking/drive; bias front brake share; TQ [rpm, Nm]; speedPerRpm m/s per rpm for each gear; redline/upRpm/kdRpm/coastRpm/cruiseRpm shift logic; lag turbo lag s",
+ "params": {
+  "name": "IS300h",
+  "ecvt": true,
+  "m": 1760,
+  "L": 2.8,
+  "a": 1.37,
+  "b": 1.43,
+  "h": 0.5,
+  "Iz": 3300,
+  "CdA": 0.6,
+  "Crr": 0.012,
+  "Pe": 133000,
+  "Pm": 31000,
+  "eff": 0.88,
+  "Fmax": 6500,
+  "batt": 1800000,
+  "vlim": 55.55555555555556,
+  "mu": 1,
+  "Bf": 11.5,
+  "Br": 14,
+  "C": 1.4,
+  "gf": 0.97,
+  "gr": 1.03,
+  "ls": 0.12,
+  "kx": 1.1,
+  "kxd": 1.1,
+  "steerMax": 0.56,
+  "bias": 0.72,
+  "brakeG": 12.5,
+  "TQ": [
+   [
+    1000,
+    150
+   ],
+   [
+    2000,
+    185
+   ],
+   [
+    3000,
+    203
+   ],
+   [
+    4200,
+    221
+   ],
+   [
+    5400,
+    221
+   ],
+   [
+    6000,
+    212
+   ],
+   [
+    6700,
+    178
+   ]
+  ],
+  "idle": 1000,
+  "redline": 6500,
+  "upRpm": 6200,
+  "kdRpm": 5600,
+  "coastRpm": 1900,
+  "cruiseRpm": 3800,
+  "lag": 0,
+  "speedPerRpm": [
+   0.002315,
+   0.003704,
+   0.005185,
+   0.006759,
+   0.008426,
+   0.010417
+  ]
+ }
+}

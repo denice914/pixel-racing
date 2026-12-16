@@ -1,0 +1,90 @@
+{
+ "id": "c63s",
+ "model": "2016 Mercedes-AMG C63 S Coupe (C205)",
+ "notes": "4.0 V8 biturbo, 7-speed, final drive 2.82, rear tyre radius 0.325 m. Targets: 0-100 km/h 3.9 s, 0-200 km/h 12.4 s, Lihpao lap 2:06.004 (provisional).",
+ "legend": "m kg (with driver); L wheelbase m; a/b CG to front/rear axle m; h CG height m; Iz yaw inertia; CdA m^2; Crr rolling resistance; eff driveline efficiency; Fmax max drive force N; vlim top speed m/s; mu lateral grip; Bf/Br,C Pacejka-style stiffness/shape front/rear; gf/gr grip scale front/rear; ls tyre load sensitivity; kx/kxd longitudinal grip factor for braking/drive; bias front brake share; TQ [rpm, Nm]; speedPerRpm m/s per rpm for each gear; redline/upRpm/kdRpm/coastRpm/cruiseRpm shift logic; lag turbo lag s",
+ "params": {
+  "name": "C63 S Coupe",
+  "ecvt": false,
+  "m": 1810,
+  "L": 2.84,
+  "a": 1.306,
+  "b": 1.534,
+  "h": 0.5,
+  "Iz": 3450,
+  "CdA": 0.76,
+  "Crr": 0.013,
+  "Pe": 375000,
+  "Pm": 0,
+  "eff": 0.85,
+  "Fmax": 22000,
+  "batt": 0,
+  "vlim": 69.44444444444444,
+  "mu": 1.06,
+  "Bf": 12.5,
+  "Br": 15,
+  "C": 1.4,
+  "gf": 0.97,
+  "gr": 1.03,
+  "ls": 0.12,
+  "kx": 1.1,
+  "kxd": 1.32,
+  "steerMax": 0.56,
+  "bias": 0.68,
+  "brakeG": 13,
+  "TQ": [
+   [
+    1000,
+    350
+   ],
+   [
+    1500,
+    600
+   ],
+   [
+    1750,
+    700
+   ],
+   [
+    4500,
+    700
+   ],
+   [
+    5000,
+    690
+   ],
+   [
+    5500,
+    651
+   ],
+   [
+    6250,
+    573
+   ],
+   [
+    7000,
+    470
+   ],
+   [
+    7200,
+    400
+   ]
+  ],
+  "idle": 800,
+  "redline": 7000,
+  "upRpm": 6800,
+  "kdRpm": 6000,
+  "coastRpm": 2200,
+  "cruiseRpm": 4200,
+  "lag": 0.28,
+  "speedPerRpm": [
+   0.002755,
+   0.00422,
+   0.006286,
+   0.008809,
+   0.012069,
+   0.014718,
+   0.016533
+  ]
+ }
+}
